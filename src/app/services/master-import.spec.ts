@@ -90,6 +90,32 @@ describe('Master data Excel import', () => {
     expect(page.importRows[0].state).toBe('failed');
     expect(page.importRows[0].message).toBe('Rejected');
   });
+
+  it('shows a success icon and success title when rows were saved successfully', async () => {
+    const page: any = Object.create(PreferencesPage.prototype);
+    const toast = jasmine.createSpy('toast');
+    Object.assign(page, { isImportBusy: false, importKind: 'products', importRows: [
+      { row: 2, name: 'Product', data: { name: 'Product', price: 10 }, state: 'ready' }],
+      api: { getProducts: () => of([]), createProduct: () => of({ id: 1 }) },
+      alertService: { toast }, loadCustomers: () => {} });
+    await page.confirmImport();
+    expect(toast).toHaveBeenCalledWith(jasmine.stringMatching(/Import completed successfully/), 'success');
+    expect(toast.calls.mostRecent().args[0]).toContain('1 saved to API, 0 pending sync, 0 skipped, 0 failed.');
+  });
+
+  it('shows a warning when import saved some rows but failed others', async () => {
+    const page: any = Object.create(PreferencesPage.prototype);
+    const toast = jasmine.createSpy('toast');
+    let call = 0;
+    Object.assign(page, { isImportBusy: false, importKind: 'products', importRows: [
+      { row: 2, name: 'Saved', data: { name: 'Saved', price: 1 }, state: 'ready' },
+      { row: 3, name: 'Failed', data: { name: 'Failed', price: 2 }, state: 'ready' }],
+      api: { getProducts: () => of([]), createProduct: () => ++call === 1 ? of({ id: 1 }) : throwError(() => ({ error: 'Rejected' })) },
+      alertService: { toast }, loadCustomers: () => {} });
+    await page.confirmImport();
+    expect(toast.calls.mostRecent().args[1]).toBe('warning');
+    expect(toast.calls.mostRecent().args[0]).toContain('1 saved to API, 0 pending sync, 0 skipped, 1 failed.');
+  });
 });
 
 describe('Invoice payment status is independent of terms', () => {

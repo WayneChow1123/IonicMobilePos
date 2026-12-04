@@ -53,7 +53,7 @@
     </div>
   </div>
 
-  <div *ngIf="showImportModal" class="pref-container import-panel">
+  <div *ngIf="showImportModal" class="pref-container import-panel master-import-page">
     <div class="export-header">
       <ion-button fill="clear" class="back-btn" [disabled]="isImportBusy" (click)="showImportModal=false"><ion-icon name="chevron-back-outline"></ion-icon> Back</ion-button>
       <h1>Import / Export</h1>
@@ -98,7 +98,7 @@
   </div>
 
   <!-- EXPORT PAGE -->
-  <div *ngIf="showExportModal" class="pref-container">
+  <div *ngIf="showExportModal" class="pref-container export-page">
 
     <div class="export-header">
       <ion-button fill="clear" style="--color:#1a1a1a;--padding-start:0;font-size:15px;font-weight:600;"

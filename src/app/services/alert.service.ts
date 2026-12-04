@@ -15,7 +15,7 @@ export class AlertService {
       
       Swal.fire({
         icon: icon,
-        title: icon === 'error' ? 'Oops...' : (icon === 'warning' ? 'Warning' : 'Info'),
+        title: icon === 'error' ? 'Oops...' : (icon === 'warning' ? 'Warning' : (icon === 'success' ? 'Success' : 'Info')),
         html: isGiantError 
           ? `<div style="max-height: 250px; overflow-y: auto; text-align: left; font-size: 12px; font-family: monospace; background: #f5f5f5; padding: 12px; border-radius: 8px; color: #d32f2f;">${title.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`
           : `<div style="text-align: center; font-size: 15px; color: #333;">${title.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`,

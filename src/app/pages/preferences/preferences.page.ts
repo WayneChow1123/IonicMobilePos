@@ -201,6 +201,7 @@ export class PreferencesPage implements OnInit {
       const existing = await firstValueFrom(this.importKind === 'products' ? this.api.getProducts(true) : this.api.getAllCustomers(true));
       const known = Array.isArray(existing) ? [...existing] : [];
       const pending = this.importRows.filter(row => row.state === 'ready' || row.state === 'failed');
+      let duplicateCount = this.importDuplicateCount;
       for (let i = 0; i < pending.length; i++) {
         const row = pending[i];
         this.importMessage = `Importing ${i + 1} / ${pending.length}...`;
@@ -220,8 +221,10 @@ export class PreferencesPage implements OnInit {
       const saved = this.importRows.filter(row => row.state === 'saved').length;
       const queued = this.importRows.filter(row => row.state === 'queued').length;
       const failed = this.importRows.filter(row => row.state === 'failed').length;
-      this.importMessage = `${saved} saved to API, ${queued} pending sync, ${this.importDuplicateCount} skipped, ${failed} failed.`;
-      this.showToastMsg((failed ? 'Import completed with errors. ' : 'Import completed. ') + this.importMessage);
+      duplicateCount = this.importDuplicateCount;
+      this.importMessage = `${saved} saved to API, ${queued} pending sync, ${duplicateCount} skipped, ${failed} failed.`;
+      const title = failed ? (saved + queued > 0 ? 'Import completed with errors' : 'Import failed') : 'Import completed successfully';
+      this.alertService.toast(title + '. ' + this.importMessage, failed ? (saved + queued > 0 ? 'warning' : 'error') : 'success');
       this.loadCustomers();
     } catch (error: any) { this.showToastMsg('Import failed: ' + error.message); }
     finally { this.isImportBusy = false; }

@@ -12,6 +12,26 @@ ion-content {
   padding-top: calc(16px + env(safe-area-inset-top, 0px));
 }
 
+.master-import-page {
+  box-sizing: border-box;
+  min-height: 100%;
+  height: 100%;
+  overflow-y: auto;
+  padding-top: 0;
+  padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  overscroll-behavior-y: contain;
+}
+
+.master-import-page > .export-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin: 0 -20px 16px;
+  padding: calc(max(env(safe-area-inset-top, 0px), 32px) + 10px) 20px 12px;
+  background: #F0EBE3;
+  border-bottom: 1px solid rgba(26, 26, 26, .06);
+}
+
 .export-customer-trigger { width: 100%; border: 1px solid #ddd; background: #f0ebe3; border-radius: 12px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; color: #1a1a1a; font: inherit; font-size: 14px; cursor: pointer; text-align: left; }
 .export-customer-trigger ion-icon { flex-shrink: 0; font-size: 16px; }
 .export-customer-overlay { position: fixed; inset: 0; background: #f0ebe3; z-index: 2000; display: flex; flex-direction: column; }
@@ -48,6 +68,33 @@ ion-content {
     font-weight: 700;
     color: #1a1a1a;
   }
+}
+
+/* Export Bills is a scrollable screen with its own safe-area-aware header.
+   Keep the export actions above the app bottom navigation and Android gesture bar. */
+.export-page {
+  box-sizing: border-box;
+  min-height: 100%;
+  height: 100%;
+  overflow-y: auto;
+  padding-top: 0;
+  padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  overscroll-behavior-y: contain;
+}
+
+.export-page .export-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin: 0 -20px 20px;
+  padding: calc(max(env(safe-area-inset-top, 0px), 32px) + 10px) 20px 12px;
+  background: #F0EBE3;
+  border-bottom: 1px solid rgba(26, 26, 26, .06);
+}
+
+.export-page > div:last-child,
+.export-page > button:last-child {
+  margin-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
 }
 
 button:disabled { opacity: 0.55; cursor: wait; }

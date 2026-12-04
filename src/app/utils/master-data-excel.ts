@@ -67,7 +67,7 @@ export function isExistingMaster(kind: ImportKind, data: any, existing: any[]): 
     if (kind === 'products') {
       return !!data.code && normalized(record.code) === normalized(data.code) ||
         !!data.barcode && normalized(record.barcode) === normalized(data.barcode) ||
-        !data.barcode && normalized(record.name) === normalized(data.name);
+        normalized(record.name) === normalized(data.name);
     }
     return !!data.customerCode && normalized(record.customerCode) === normalized(data.customerCode) ||
       normalized(record.name) === normalized(data.name) && normalized(record.phone) === normalized(data.phone);
