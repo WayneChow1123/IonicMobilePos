@@ -147,8 +147,8 @@
             <div class="info-right">
               <span class="status-badge" [class.paid]="invoice.status==='Paid'" [class.partial]="invoice.status==='Partial'" [class.unpaid]="invoice.status==='Unpaid'">{{ invoice.status || 'Unpaid' }}</span>
               <div class="amount-box">
-                <span class="paid-amount" style="color: #e67e22;" *ngIf="(invoice.CNTotal || invoice.cnTotal || 0) > 0">CN: - RM {{ (invoice.CNTotal || invoice.cnTotal) | number:'1.2-2' }}</span>
-                <span class="paid-amount" style="color: #e67e22;" *ngIf="(invoice.hasCreditNote || invoice.HasCreditNote) && !(invoice.CNTotal || invoice.cnTotal || 0)">CN</span>
+                <span class="paid-amount" style="color: #e67e22;" *ngIf="getInvoiceCNDisplayTotal(invoice) > 0">CN: - RM {{ getInvoiceCNDisplayTotal(invoice) | number:'1.2-2' }}</span>
+                <span class="paid-amount" style="color: #e67e22;" *ngIf="(invoice.hasCreditNote || invoice.HasCreditNote) && getInvoiceCNDisplayTotal(invoice) <= 0">CN</span>
                 <span class="item-amount">RM {{ getInvoiceDisplayTotal(invoice) | number:'1.2-2' }}</span>
               </div>
             </div>

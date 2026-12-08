@@ -208,6 +208,11 @@ export class InvoicesPage implements OnInit, OnDestroy {
     return total;
   }
 
+  getInvoiceCNDisplayTotal(invoice: any): number {
+    if (!invoice) return 0;
+    return Number(invoice.cnDisplayTotal ?? invoice.CNDisplayTotal ?? invoice.CNTotal ?? invoice.cnTotal ?? 0);
+  }
+
   getGrandNetTotal() {
     return (this.filteredInvoices || [])
       .reduce((sum, inv) => {
