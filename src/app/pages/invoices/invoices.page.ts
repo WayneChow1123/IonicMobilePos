@@ -26,6 +26,16 @@ import { LocalDbService } from '../../services/local-db.service';
   styleUrls: ['./invoices.page.scss'],
 })
 export class InvoicesPage implements OnInit, OnDestroy {
+  async openDeletedInvoices(): Promise<void> {
+    try {
+      const opened = await this.navCtrl.navigateRoot('/pages/deleted-invoices');
+      if (!opened && this.router.url !== '/pages/deleted-invoices') {
+        this.showToastMsg('Could not open Deleted Invoices. Please try again.');
+      }
+    } catch {
+      this.showToastMsg('Could not open Deleted Invoices. Please try again.');
+    }
+  }
   readonly profileSettings = inject(ProfileSettingsService);
   invoices: any[] = [];
   filteredInvoices: any[] = [];
@@ -580,7 +590,6 @@ export class InvoicesPage implements OnInit, OnDestroy {
   async applyOfflineCreditNotesToInvoices(invoices: any[]) {
     if (!Array.isArray(invoices) || invoices.length === 0) return;
     try {
-      const cachedCNs = await this.offlineStorage.getCache<any[]>('credit_notes_list') || [];
       const queue = await this.offlineStorage.getPendingQueue();
       const queueCNs = queue
         .filter(q => q.type === 'CREATE_CN' || q.type === 'CREATE_GLOBAL_CN')
@@ -604,7 +613,9 @@ export class InvoicesPage implements OnInit, OnDestroy {
 
       const allOfflineCNs: any[] = [];
       const seenCN = new Set<string>();
-      for (const cn of [...queueCNs, ...cachedCNs]) {
+      // Cached CNs may carry stale invoice links from older app versions.
+      // Apply only pending local operations; synced totals come from the API.
+      for (const cn of queueCNs) {
         const key = String(cn.id || cn.cnNumber || '');
         if (key && !seenCN.has(key)) {
           seenCN.add(key);
@@ -620,21 +631,17 @@ export class InvoicesPage implements OnInit, OnDestroy {
         const invHelperDoc = this.getDocNo(inv).trim();
         const invRefStr = String(inv.offlineReferenceId || '');
 
-        const invCustId = String(inv.customerId || inv.CustomerId || '');
-
         const matchedCNs = allOfflineCNs.filter(cn => {
           const cnInvId = String(cn.invoiceId || '');
           const cnInvDoc = String(cn.invoiceNumber || '').trim();
-          const cnCustId = String(cn.customerId || '');
           if (cnInvId && cnInvId !== '0' && (cnInvId === invIdStr || (invRefStr && cnInvId === invRefStr))) {
             return true;
           }
-          if (cnInvDoc && (cnInvDoc === invDocStr || cnInvDoc === invHelperDoc || (invDocStr && cnInvDoc.includes(invDocStr)) || (invDocStr && invDocStr.includes(cnInvDoc)))) {
+          const cnHelperDoc = cnInvDoc ? this.getDocNo(cn).trim() : '';
+          if (cnInvDoc && (cnInvDoc === invDocStr || cnInvDoc === invHelperDoc || (cnHelperDoc && cnHelperDoc === invHelperDoc))) {
             return true;
           }
-          if ((!cnInvId || cnInvId === '0') && !cnInvDoc && cnCustId && invCustId && cnCustId === invCustId) {
-            return true;
-          }
+          // Customer match alone is unsafe: one customer can have many invoices.
           return false;
         });
 
@@ -673,7 +680,6 @@ export class InvoicesPage implements OnInit, OnDestroy {
   async ensureInvoiceCreditNotes(inv: any) {
     if (!inv) return;
     try {
-      const cachedCNs = await this.offlineStorage.getCache<any[]>('credit_notes_list') || [];
       const queue = await this.offlineStorage.getPendingQueue();
       const queueCNs = queue
         .filter(q => q.type === 'CREATE_CN' || q.type === 'CREATE_GLOBAL_CN')
@@ -697,7 +703,9 @@ export class InvoicesPage implements OnInit, OnDestroy {
 
       const allOfflineCNs: any[] = [];
       const seenCN = new Set<string>();
-      for (const cn of [...queueCNs, ...cachedCNs]) {
+      // Cached CNs may carry stale invoice links from older app versions.
+      // Apply only pending local operations; synced totals come from the API.
+      for (const cn of queueCNs) {
         const key = String(cn.id || cn.cnNumber || '');
         if (key && !seenCN.has(key)) {
           seenCN.add(key);
@@ -710,21 +718,17 @@ export class InvoicesPage implements OnInit, OnDestroy {
       const invHelperDoc = this.getDocNo(inv).trim();
       const invRefStr = String(inv.offlineReferenceId || '');
 
-      const invCustId = String(inv.customerId || inv.CustomerId || '');
-
       const matchedCNs = allOfflineCNs.filter(cn => {
         const cnInvId = String(cn.invoiceId || '');
         const cnInvDoc = String(cn.invoiceNumber || '').trim();
-        const cnCustId = String(cn.customerId || '');
         if (cnInvId && cnInvId !== '0' && (cnInvId === invIdStr || (invRefStr && cnInvId === invRefStr))) {
           return true;
         }
-        if (cnInvDoc && (cnInvDoc === invDocStr || cnInvDoc === invHelperDoc || (invDocStr && cnInvDoc.includes(invDocStr)) || (invDocStr && invDocStr.includes(cnInvDoc)))) {
+        const cnHelperDoc = cnInvDoc ? this.getDocNo(cn).trim() : '';
+        if (cnInvDoc && (cnInvDoc === invDocStr || cnInvDoc === invHelperDoc || (cnHelperDoc && cnHelperDoc === invHelperDoc))) {
           return true;
         }
-        if ((!cnInvId || cnInvId === '0') && !cnInvDoc && cnCustId && invCustId && cnCustId === invCustId) {
-          return true;
-        }
+        // Customer match alone is unsafe: one customer can have many invoices.
         return false;
       });
 

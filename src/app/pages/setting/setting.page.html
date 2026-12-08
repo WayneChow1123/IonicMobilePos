@@ -169,6 +169,11 @@
         <span class="setting-card-label">CONFIGURATION</span>
       </div>
 
+      <div class="setting-card" role="button" tabindex="0" (click)="navigateTo('audit-log')" (keydown.enter)="navigateTo('audit-log')">
+        <ion-icon name="document-text-outline" class="setting-card-icon"></ion-icon>
+        <span class="setting-card-label">AUDIT LOG</span>
+      </div>
+
       <div class="setting-card logout-card" (click)="logout()">
         <ion-icon name="log-out-outline" class="setting-card-icon red-icon"></ion-icon>
         <span class="setting-card-label red-text">LOGOUT</span>

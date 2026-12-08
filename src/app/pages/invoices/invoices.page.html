@@ -115,7 +115,15 @@
           <button class="preset-chip" [class.active]="activePreset === '30days'" (click)="setPreset('30days')">Last 30 Days</button>
         </div>
       </div>
-    <div *ngIf="isLoading" style="display:flex;justify-content:center;padding:60px;">
+      <button type="button" class="date-filter-card" (click)="openDeletedInvoices()" style="width:100%;display:flex;align-items:center;gap:12px;text-align:left;color:#202124;">
+        <span style="width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;border-radius:12px;background:#fff2e5;color:#d58024;font-size:21px;"><ion-icon name="trash-outline"></ion-icon></span>
+        <span style="display:flex;flex:1;min-width:0;flex-direction:column;gap:4px;">
+          <strong style="font-size:14px;font-weight:800;">Deleted Invoices</strong>
+          <small style="color:#7b818a;font-size:11px;">Review and restore deleted invoices</small>
+        </span>
+        <ion-icon name="chevron-forward-outline" style="color:#a1a6ad;font-size:18px;"></ion-icon>
+      </button>
+      <div *ngIf="isLoading" style="display:flex;justify-content:center;padding:60px;">
       <ion-spinner name="crescent"></ion-spinner>
     </div>
 

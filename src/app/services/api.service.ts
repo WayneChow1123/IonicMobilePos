@@ -74,9 +74,31 @@ export class ApiService {
   getIncrementBackup(): Observable<any> { return this.http.get(this.baseUrl + '/api/backup/increment'); }
   downloadBackup(id: string): Observable<Blob> { return this.http.get(this.baseUrl + '/api/backup/download/' + encodeURIComponent(id), { responseType: 'blob' }).pipe(timeout(330000)); }
 
-  private operationOptions(operationId?: string): { headers: Record<string, string> } {
+  getAuditLogs(beforeId?: number): Observable<any[]> {
+    const params: Record<string, string> = { take: '200' };
+    if (beforeId) params['beforeId'] = String(beforeId);
+    return this.http.get<any[]>(this.baseUrl + '/AuditLog/List', { params }).pipe(timeout(10000));
+  }
+
+  getDeletedInvoices(): Observable<any[]> {
+    return this.http.get<any[]>(this.baseUrl + '/Invoice/GetDeletedInvoices/invoices/deleted').pipe(timeout(10000));
+  }
+
+  restoreInvoice(id: number): Observable<any> {
+    const operationId = this.offlineStorage.generateId();
+    return this.http.post(this.baseUrl + '/Invoice/RestoreInvoice/invoices/' + id + '/restore', {}, this.operationOptions(operationId)).pipe(
+      tap(() => this.clearCustomerCache())
+    );
+  }
+
+  private operationOptions(operationId?: string, source: 'online' | 'offline-sync' = 'online'): { headers: Record<string, string> } {
     if (operationId) this.offlineStorage.registerAttempt(operationId);
-    return { headers: operationId ? { 'X-Offline-Operation-Id': operationId } : {} };
+    const headers: Record<string, string> = {
+      'X-Client-Device-Id': this.offlineStorage.getTerminalId(),
+      'X-Client-Operation-Source': source
+    };
+    if (operationId) headers['X-Offline-Operation-Id'] = operationId;
+    return { headers };
   }
 
   async verifyOfflineSyncSupport(): Promise<void> {
@@ -1500,7 +1522,7 @@ export class ApiService {
   }
 
   postInvoiceDirect(data: any, operationId?: string): Observable<any> {
-    return this.http.post(this.baseUrl + '/Invoice/CreateInvoice/invoices', data, this.operationOptions(operationId)).pipe(
+    return this.http.post(this.baseUrl + '/Invoice/CreateInvoice/invoices', data, this.operationOptions(operationId, 'offline-sync')).pipe(
       map(response => this.confirmInvoiceCreateResponse(response)),
       tap(() => this.clearCustomerCache())
     );
@@ -1637,7 +1659,7 @@ export class ApiService {
         const invRefStr = String(inv.offlineReferenceId || '');
 
         const matchId = targetId && targetId !== '0' && (targetId === invIdStr || (invRefStr && targetId === invRefStr));
-        const matchDoc = targetDoc && (targetDoc === invDocStr || (invDocStr && targetDoc.includes(invDocStr)) || (invDocStr && invDocStr.includes(targetDoc)));
+        const matchDoc = targetDoc && targetDoc === invDocStr;
 
         if (matchId || matchDoc) {
           inv.creditNotes = inv.creditNotes || [];
@@ -1682,7 +1704,6 @@ export class ApiService {
   async applyOfflineCreditNotesToInvoicesList(invoices: any[]) {
     if (!Array.isArray(invoices) || invoices.length === 0) return;
     try {
-      const cachedCNs = await this.offlineStorage.getCache<any[]>('credit_notes_list') || [];
       const queue = await this.offlineStorage.getPendingQueue();
       const queueCNs = queue
         .filter(q => q.type === 'CREATE_CN' || q.type === 'CREATE_GLOBAL_CN')
@@ -1707,7 +1728,10 @@ export class ApiService {
       const deletedCNIds = new Set(queue.filter(q => q.type === 'DELETE_CN').map(q => String(q.payload.cnId)));
       const allOfflineCNs: any[] = [];
       const seenCN = new Set<string>();
-      for (const cn of [...cachedCNs, ...queueCNs]) {
+      // Only unsynced CNs from the operation queue may overlay invoice data.
+      // The global CN cache can contain legacy/stale invoice links; online
+      // invoice summaries already include authoritative per-invoice CN totals.
+      for (const cn of queueCNs) {
         const key = String(cn.id || cn.cnNumber || '');
         if (deletedCNIds.has(key)) continue;
         if (key && !seenCN.has(key)) {
@@ -1729,7 +1753,7 @@ export class ApiService {
           if (cnInvId && cnInvId !== '0' && (cnInvId === invIdStr || (invRefStr && cnInvId === invRefStr))) {
             return true;
           }
-          if (cnInvDoc && (cnInvDoc === invDocStr || (invDocStr && cnInvDoc.includes(invDocStr)) || (invDocStr && invDocStr.includes(cnInvDoc)))) {
+          if (cnInvDoc && cnInvDoc === invDocStr) {
             return true;
           }
           return false;
@@ -2024,31 +2048,31 @@ export class ApiService {
   }
 
   updateInvoiceDirect(id: any, data: any, operationId?: string): Observable<any> {
-    return this.http.patch(this.baseUrl + '/Invoice/UpdateInvoice/invoices/' + id, data, this.operationOptions(operationId)).pipe(
+    return this.http.patch(this.baseUrl + '/Invoice/UpdateInvoice/invoices/' + id, data, this.operationOptions(operationId, 'offline-sync')).pipe(
       tap(() => this.clearCustomerCache())
     );
   }
 
   postDirect(url: string, data: any, operationId?: string): Observable<any> {
-    return this.http.post(url, data, this.operationOptions(operationId)).pipe(
+    return this.http.post(url, data, this.operationOptions(operationId, 'offline-sync')).pipe(
       tap(() => this.clearCustomerCache())
     );
   }
 
   putDirect(url: string, data: any, operationId?: string): Observable<any> {
-    return this.http.put(url, data, this.operationOptions(operationId)).pipe(
+    return this.http.put(url, data, this.operationOptions(operationId, 'offline-sync')).pipe(
       tap(() => this.clearCustomerCache())
     );
   }
 
   patchDirect(url: string, data: any, operationId?: string): Observable<any> {
-    return this.http.patch(url, data, this.operationOptions(operationId)).pipe(
+    return this.http.patch(url, data, this.operationOptions(operationId, 'offline-sync')).pipe(
       tap(() => this.clearCustomerCache())
     );
   }
 
   deleteDirect(url: string, operationId?: string): Observable<any> {
-    return this.http.delete(url, { responseType: 'text', ...this.operationOptions(operationId) }).pipe(
+    return this.http.delete(url, { responseType: 'text', ...this.operationOptions(operationId, 'offline-sync') }).pipe(
       tap(() => this.clearCustomerCache())
     );
   }
@@ -2129,7 +2153,7 @@ export class ApiService {
     );
   }
   deleteInvoiceDirect(id: any, operationId?: string): Observable<any> {
-    return this.http.delete(this.baseUrl + '/Invoice/DeleteInvoice/invoices/' + id, { responseType: 'text', ...this.operationOptions(operationId) }).pipe(
+    return this.http.delete(this.baseUrl + '/Invoice/DeleteInvoice/invoices/' + id, { responseType: 'text', ...this.operationOptions(operationId, 'offline-sync') }).pipe(
       tap(() => this.clearCustomerCache())
     );
   }

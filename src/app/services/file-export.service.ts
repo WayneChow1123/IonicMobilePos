@@ -14,6 +14,10 @@ export class FileExportService {
         reader.onerror = () => reject(new Error('Unable to read export file'));
         reader.readAsDataURL(blob);
       });
+      if (Capacitor.getPlatform() === 'android') {
+        await Filesystem.writeFile({ path: 'MobilePOS/' + safeName, data: base64, directory: Directory.Documents, recursive: true });
+        return;
+      }
       const result = await Filesystem.writeFile({ path: 'exports/' + safeName, data: base64, directory: Directory.Cache, recursive: true });
       await Share.share({ title: safeName, files: [result.uri], dialogTitle: 'Save or share file' });
       return;

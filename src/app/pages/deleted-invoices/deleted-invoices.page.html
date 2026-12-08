@@ -1,0 +1,24 @@
+<ion-header class="deleted-header">
+  <ion-toolbar>
+    <div class="deleted-header-row">
+      <ion-button fill="clear" (click)="goBack()"><ion-icon name="chevron-back-outline"></ion-icon> Back</ion-button>
+      <h1>Deleted Invoices</h1>
+      <ion-button fill="clear" (click)="load()" [disabled]="loading"><ion-icon name="refresh-outline"></ion-icon></ion-button>
+    </div>
+  </ion-toolbar>
+</ion-header>
+<ion-content>
+  <main class="deleted-page">
+    <p class="deleted-note">Restore an invoice deleted from this device. Restoring applies its stock and account adjustments again.</p>
+    <p class="deleted-error" *ngIf="error">{{ error }}</p>
+    <p class="deleted-empty" *ngIf="!loading && !error && invoices.length === 0">No deleted invoices.</p>
+    <article class="deleted-card" *ngFor="let invoice of invoices">
+      <div class="deleted-card-heading">
+        <div><strong>{{ invoice.customerName || ('Customer #' + invoice.customerId) }}</strong><small>{{ invoice.invoiceNumber || ('Invoice #' + invoice.id) }}</small></div>
+        <b>RM {{ invoice.totalAmount | number:'1.2-2' }}</b>
+      </div>
+      <div class="deleted-meta">{{ invoice.invoiceDate | date:'dd/MM/yyyy HH:mm':'+0800' }} · Deleted {{ invoice.deletedAt | date:'dd/MM/yyyy HH:mm':'+0800' }}</div>
+      <ion-button expand="block" (click)="restore(invoice)" [disabled]="restoringId !== null">{{ restoringId === invoice.id ? 'Restoring...' : 'Restore Invoice' }}</ion-button>
+    </article>
+  </main>
+</ion-content>

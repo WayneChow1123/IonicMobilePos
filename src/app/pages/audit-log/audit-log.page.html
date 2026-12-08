@@ -1,0 +1,25 @@
+<ion-header class="audit-ion-header">
+  <ion-toolbar>
+    <header class="audit-header">
+      <ion-button fill="clear" (click)="goBack()"><ion-icon name="chevron-back-outline"></ion-icon> Back</ion-button>
+      <h1>Audit Log</h1>
+      <ion-button fill="clear" (click)="load(true)" [disabled]="loading"><ion-icon name="refresh-outline"></ion-icon></ion-button>
+    </header>
+  </ion-toolbar>
+</ion-header>
+<ion-content>
+  <main class="audit-page">
+    <p class="audit-note">Successful changes received by the API. Offline actions appear after they sync.</p>
+    <p class="audit-error" *ngIf="error">{{ error }}</p>
+    <p class="audit-empty" *ngIf="!loading && !error && rows.length === 0">No server activity recorded yet.</p>
+    <article class="audit-card" *ngFor="let row of rows">
+      <div class="audit-title"><strong>{{ row.entityType }} · {{ row.action }}</strong><span>{{ row.source }}</span></div>
+      <div class="audit-id" *ngIf="row.entityId">Record ID: {{ row.entityId }}</div>
+      <div class="audit-summary" *ngIf="row.summary">{{ row.summary }}</div>
+      <time>{{ row.createdAt | date:'dd/MM/yyyy HH:mm:ss':'+0800' }}</time>
+      <small *ngIf="row.deviceId">Device: {{ row.deviceId }}</small>
+      <small *ngIf="row.operationId">Operation: {{ row.operationId }}</small>
+    </article>
+    <ion-button *ngIf="rows.length >= 200" expand="block" fill="outline" (click)="load()" [disabled]="loading">{{ loading ? 'Loading...' : 'Load older activity' }}</ion-button>
+  </main>
+</ion-content>

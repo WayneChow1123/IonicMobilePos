@@ -155,6 +155,7 @@ export class PreferencesPage implements OnInit {
       const { buildMasterTemplate } = await import('../../utils/master-data-excel');
       const buffer = await buildMasterTemplate(this.importKind).xlsx.writeBuffer();
       await this.fileExport.save(new Blob([new Uint8Array(buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), this.importKind + '-import-template.xlsx');
+      if (this.isAndroidDownload()) this.showToastMsg('Template downloaded to Documents/MobilePOS.');
     } catch (error: any) { this.showToastMsg('Template download failed: ' + error.message); }
     finally { this.isImportBusy = false; }
   }
@@ -169,7 +170,7 @@ export class PreferencesPage implements OnInit {
       const buffer = await buildMasterExport(this.importKind, records).xlsx.writeBuffer();
       await this.fileExport.save(new Blob([new Uint8Array(buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
         this.importKind + '-' + new Date().toISOString().slice(0, 10) + '.xlsx');
-      this.showToastMsg('Export Excel File Successfully');
+      this.showToastMsg(this.isAndroidDownload() ? 'Excel downloaded to Documents/MobilePOS.' : 'Export Excel File Successfully');
     } catch (error: any) { this.showToastMsg('Excel export failed: ' + error.message); }
     finally { this.isImportBusy = false; }
   }
@@ -258,7 +259,7 @@ export class PreferencesPage implements OnInit {
       const name = singleInvoice ? (singleInvoice.docNo || singleInvoice.invoiceNumber || 'invoice-' + singleInvoice.id) :
         'invoice-report-' + new Date().toISOString().slice(0, 10);
       await this.fileExport.save(blob, name + '.xlsx');
-      this.showToastMsg('Export Excel File Successfully');
+      this.showToastMsg(this.isAndroidDownload() ? 'Excel downloaded to Documents/MobilePOS.' : 'Export Excel File Successfully');
     } catch (error: any) {
       this.showToastMsg('Excel export failed: ' + (error?.message || 'Please try again.'));
     } finally { this.isLoading = false; }
@@ -293,6 +294,7 @@ export class PreferencesPage implements OnInit {
   }
 
   showToastMsg(msg: string) { const isWarn = msg.toLowerCase().includes('please') || msg.toLowerCase().includes('must') || msg.toLowerCase().includes('cannot') || msg.toLowerCase().includes('required') || msg.toLowerCase().includes('no '); const isErr = msg.toLowerCase().includes('fail') || msg.toLowerCase().includes('error'); this.alertService.toast(msg, isErr ? 'error' : (isWarn ? 'warning' : 'success')); }
+  private isAndroidDownload(): boolean { return /android/i.test(navigator.userAgent); }
   goTo(path: string) { this.navCtrl.navigateRoot(path); }
 
   goBack() { this.navCtrl.navigateRoot('pages/billing'); }

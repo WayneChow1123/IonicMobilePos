@@ -1,6 +1,7 @@
 import { NgModule } from '@angular/core';
 import { PreloadAllModules, RouterModule, Routes } from '@angular/router';
 import { authGuard } from './guards/auth.guard';
+import { DeletedInvoicesPage } from './pages/deleted-invoices/deleted-invoices.page';
 
 const routes: Routes = [
   { path: '', redirectTo: 'pages/billing', pathMatch: 'full' },
@@ -14,6 +15,8 @@ const routes: Routes = [
   { path: 'pages/customer-detail', loadComponent: () => import('./pages/customer-detail/customer-detail.page').then(m => m.CustomerDetailPage), canActivate: [authGuard] },
   { path: 'pages/add-product', loadComponent: () => import('./pages/add-product/add-product.page').then(m => m.AddProductPage), canActivate: [authGuard] },
   { path: 'pages/setting', loadComponent: () => import('./pages/setting/setting.page').then(m => m.SettingPage), canActivate: [authGuard] },
+  { path: 'pages/audit-log', loadComponent: () => import('./pages/audit-log/audit-log.page').then(m => m.AuditLogPage), canActivate: [authGuard] },
+  { path: 'pages/deleted-invoices', component: DeletedInvoicesPage, canActivate: [authGuard] },
   { path: 'pages/printer-setting', loadComponent: () => import('./pages/printer-setting/printer-setting.page').then(m => m.PrinterSettingPage), canActivate: [authGuard] },
   { path: 'pages/configuration', loadComponent: () => import('./pages/configuration/configuration.page').then(m => m.ConfigurationPage), canActivate: [authGuard] },
 ];
