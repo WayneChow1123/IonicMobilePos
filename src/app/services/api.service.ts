@@ -1,5 +1,6 @@
 import { mergeInvoiceRecords } from '../utils/invoice-identity';
 import { getInvoicePaymentStatus, getInvoicePaymentSummary } from '../utils/invoice-payment-summary';
+import { creditNoteBelongsToInvoice, sanitizeInvoiceCreditNotes } from '../utils/invoice-credit-note-link';
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Observable, of, from, throwError, firstValueFrom } from 'rxjs';
@@ -1650,18 +1651,11 @@ export class ApiService {
     try {
       const invoices = await this.offlineStorage.getCache<any[]>('invoices_list') || [];
       let updated = false;
-      const targetId = String(cn.invoiceId || '');
-      const targetDoc = String(cn.invoiceNumber || '').trim();
-
       for (const inv of invoices) {
-        const invIdStr = String(inv.id || '');
-        const invDocStr = String(inv.invoiceNumber || inv.docNo || '').trim();
-        const invRefStr = String(inv.offlineReferenceId || '');
-
-        const matchId = targetId && targetId !== '0' && (targetId === invIdStr || (invRefStr && targetId === invRefStr));
-        const matchDoc = targetDoc && targetDoc === invDocStr;
-
-        if (matchId || matchDoc) {
+        // Older APKs could cache a CN against the wrong invoice. Strip any
+        // cached link unless its explicit invoice ID/number matches this row.
+        sanitizeInvoiceCreditNotes(inv);
+        if (creditNoteBelongsToInvoice(cn, inv)) {
           inv.creditNotes = inv.creditNotes || [];
           if (!inv.creditNotes.some((c: any) => String(c.id) === String(cn.id) || c.cnNumber === cn.cnNumber)) {
             inv.creditNotes.push(cn);
@@ -1704,6 +1698,7 @@ export class ApiService {
   async applyOfflineCreditNotesToInvoicesList(invoices: any[]) {
     if (!Array.isArray(invoices) || invoices.length === 0) return;
     try {
+      for (const inv of invoices) sanitizeInvoiceCreditNotes(inv);
       const queue = await this.offlineStorage.getPendingQueue();
       const queueCNs = queue
         .filter(q => q.type === 'CREATE_CN' || q.type === 'CREATE_GLOBAL_CN')
@@ -1743,21 +1738,7 @@ export class ApiService {
       if (allOfflineCNs.length === 0) return;
 
       for (const inv of invoices) {
-        const invIdStr = String(inv.id || '');
-        const invDocStr = String(inv.invoiceNumber || inv.docNo || '').trim();
-        const invRefStr = String(inv.offlineReferenceId || '');
-
-        const matchedCNs = allOfflineCNs.filter(cn => {
-          const cnInvId = String(cn.invoiceId || '');
-          const cnInvDoc = String(cn.invoiceNumber || '').trim();
-          if (cnInvId && cnInvId !== '0' && (cnInvId === invIdStr || (invRefStr && cnInvId === invRefStr))) {
-            return true;
-          }
-          if (cnInvDoc && cnInvDoc === invDocStr) {
-            return true;
-          }
-          return false;
-        });
+        const matchedCNs = allOfflineCNs.filter(cn => creditNoteBelongsToInvoice(cn, inv));
 
         if (matchedCNs.length > 0) {
           inv.creditNotes = (inv.creditNotes || []).filter((c: any) => !deletedCNIds.has(String(c.id)));

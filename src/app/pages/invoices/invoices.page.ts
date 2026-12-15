@@ -1,5 +1,6 @@
 import { firstValueFrom } from 'rxjs';
 import { getInvoicePaymentStatus, getInvoicePaymentSummary, invoicePaymentSummaryHtml } from '../../utils/invoice-payment-summary';
+import { creditNoteBelongsToInvoice, sanitizeInvoiceCreditNotes } from '../../utils/invoice-credit-note-link';
 import { inject } from '@angular/core';
 import { ProfileSettingsService } from '../../services/profile-settings.service';
 import { AlertService } from '../../services/alert.service';
@@ -595,6 +596,7 @@ export class InvoicesPage implements OnInit, OnDestroy {
   async applyOfflineCreditNotesToInvoices(invoices: any[]) {
     if (!Array.isArray(invoices) || invoices.length === 0) return;
     try {
+      for (const inv of invoices) sanitizeInvoiceCreditNotes(inv);
       const queue = await this.offlineStorage.getPendingQueue();
       const queueCNs = queue
         .filter(q => q.type === 'CREATE_CN' || q.type === 'CREATE_GLOBAL_CN')
@@ -631,24 +633,7 @@ export class InvoicesPage implements OnInit, OnDestroy {
       if (allOfflineCNs.length === 0) return;
 
       for (const inv of invoices) {
-        const invIdStr = String(inv.id || '');
-        const invDocStr = String(inv.invoiceNumber || inv.docNo || '').trim();
-        const invHelperDoc = this.getDocNo(inv).trim();
-        const invRefStr = String(inv.offlineReferenceId || '');
-
-        const matchedCNs = allOfflineCNs.filter(cn => {
-          const cnInvId = String(cn.invoiceId || '');
-          const cnInvDoc = String(cn.invoiceNumber || '').trim();
-          if (cnInvId && cnInvId !== '0' && (cnInvId === invIdStr || (invRefStr && cnInvId === invRefStr))) {
-            return true;
-          }
-          const cnHelperDoc = cnInvDoc ? this.getDocNo(cn).trim() : '';
-          if (cnInvDoc && (cnInvDoc === invDocStr || cnInvDoc === invHelperDoc || (cnHelperDoc && cnHelperDoc === invHelperDoc))) {
-            return true;
-          }
-          // Customer match alone is unsafe: one customer can have many invoices.
-          return false;
-        });
+        const matchedCNs = allOfflineCNs.filter(cn => creditNoteBelongsToInvoice(cn, inv));
 
         if (matchedCNs.length > 0) {
           inv.creditNotes = inv.creditNotes || [];
@@ -685,6 +670,7 @@ export class InvoicesPage implements OnInit, OnDestroy {
   async ensureInvoiceCreditNotes(inv: any) {
     if (!inv) return;
     try {
+      sanitizeInvoiceCreditNotes(inv);
       const queue = await this.offlineStorage.getPendingQueue();
       const queueCNs = queue
         .filter(q => q.type === 'CREATE_CN' || q.type === 'CREATE_GLOBAL_CN')
@@ -718,24 +704,7 @@ export class InvoicesPage implements OnInit, OnDestroy {
         }
       }
 
-      const invIdStr = String(inv.id || '');
-      const invDocStr = String(inv.invoiceNumber || inv.docNo || '').trim();
-      const invHelperDoc = this.getDocNo(inv).trim();
-      const invRefStr = String(inv.offlineReferenceId || '');
-
-      const matchedCNs = allOfflineCNs.filter(cn => {
-        const cnInvId = String(cn.invoiceId || '');
-        const cnInvDoc = String(cn.invoiceNumber || '').trim();
-        if (cnInvId && cnInvId !== '0' && (cnInvId === invIdStr || (invRefStr && cnInvId === invRefStr))) {
-          return true;
-        }
-        const cnHelperDoc = cnInvDoc ? this.getDocNo(cn).trim() : '';
-        if (cnInvDoc && (cnInvDoc === invDocStr || cnInvDoc === invHelperDoc || (cnHelperDoc && cnHelperDoc === invHelperDoc))) {
-          return true;
-        }
-        // Customer match alone is unsafe: one customer can have many invoices.
-        return false;
-      });
+      const matchedCNs = allOfflineCNs.filter(cn => creditNoteBelongsToInvoice(cn, inv));
 
       if (matchedCNs.length > 0) {
         inv.creditNotes = inv.creditNotes || [];
@@ -2086,7 +2055,7 @@ export class InvoicesPage implements OnInit, OnDestroy {
     this.showPaymentCollection = false;
   }
 
-  saveInvoice() {
+  async saveInvoice() {
     if (this.isSubmitting) return;
 
     if (this.termType === 'On Credit' && this.amountPaid > this.getNetTotal()) {
@@ -2112,7 +2081,18 @@ export class InvoicesPage implements OnInit, OnDestroy {
       this.cdr.detectChanges();
 
       // Retain the identity through uncertain responses and draft restoration.
-      const offlineDocNo = this.form.invoiceNumber || this.offlineStorage.generateInvoiceNumber();
+      let offlineDocNo = this.form.invoiceNumber;
+      if (!offlineDocNo) {
+        try {
+          offlineDocNo = this.api.isOnline()
+            ? this.offlineStorage.generateInvoiceNumber()
+            : await this.offlineStorage.generateOfflineInvoiceNumber();
+        } catch {
+          this.isSubmitting = false;
+          this.showToastMsg('Unable to generate an invoice number. Please try again.');
+          return;
+        }
+      }
       const offlineId = this.form.offlineReferenceId || this.offlineStorage.generateId();
       this.form.invoiceNumber = offlineDocNo;
       this.form.offlineReferenceId = offlineId;

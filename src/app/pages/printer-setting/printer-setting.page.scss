@@ -12,6 +12,7 @@ ion-content {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  padding-top: calc(max(env(safe-area-inset-top, 0px), 32px) + 12px);
   margin-bottom: 28px;
 
   .back-btn {

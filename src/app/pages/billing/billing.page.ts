@@ -1,5 +1,6 @@
 import { OfflineActivityComponent } from '../../components/offline-activity/offline-activity.component';
 import { getInvoicePaymentStatus, getInvoicePaymentSummary } from '../../utils/invoice-payment-summary';
+import { creditNoteBelongsToInvoice, sanitizeInvoiceCreditNotes } from '../../utils/invoice-credit-note-link';
 import { inject } from '@angular/core';
 import { ProfileSettingsService } from '../../services/profile-settings.service';
 import { AlertService } from '../../services/alert.service';
@@ -781,7 +782,7 @@ export class BillingPage implements OnInit, OnDestroy {
   async applyOfflineCreditNotesToInvoices(invoices: any[]) {
     if (!Array.isArray(invoices) || invoices.length === 0) return;
     try {
-      const cachedCNs = await this.offlineStorage.getCache<any[]>('credit_notes_list') || [];
+      for (const inv of invoices) sanitizeInvoiceCreditNotes(inv);
       const queue = await this.offlineStorage.getPendingQueue();
       const queueCNs = queue
         .filter(q => q.type === 'CREATE_CN' || q.type === 'CREATE_GLOBAL_CN')
@@ -805,7 +806,7 @@ export class BillingPage implements OnInit, OnDestroy {
 
       const allOfflineCNs: any[] = [];
       const seenCN = new Set<string>();
-      for (const cn of [...queueCNs, ...cachedCNs]) {
+      for (const cn of queueCNs) {
         const key = String(cn.id || cn.cnNumber || '');
         if (key && !seenCN.has(key)) {
           seenCN.add(key);
@@ -814,28 +815,9 @@ export class BillingPage implements OnInit, OnDestroy {
       }
 
       for (const inv of invoices) {
-        const invIdStr = String(inv.id || '');
-        const invDocStr = String(inv.invoiceNumber || inv.docNo || '').trim();
-        const invHelperDoc = this.getDocNo(inv).trim();
-        const invRefStr = String(inv.offlineReferenceId || '');
+        sanitizeInvoiceCreditNotes(inv);
 
-        const invCustId = String(inv.customerId || inv.CustomerId || '');
-
-        const matchedCNs = allOfflineCNs.filter(cn => {
-          const cnInvId = String(cn.invoiceId || '');
-          const cnInvDoc = String(cn.invoiceNumber || '').trim();
-          const cnCustId = String(cn.customerId || '');
-          if (cnInvId && cnInvId !== '0' && (cnInvId === invIdStr || (invRefStr && cnInvId === invRefStr))) {
-            return true;
-          }
-          if (cnInvDoc && (cnInvDoc === invDocStr || cnInvDoc === invHelperDoc || (invDocStr && cnInvDoc.includes(invDocStr)) || (invDocStr && invDocStr.includes(cnInvDoc)))) {
-            return true;
-          }
-          if ((!cnInvId || cnInvId === '0') && !cnInvDoc && cnCustId && invCustId && cnCustId === invCustId) {
-            return true;
-          }
-          return false;
-        });
+        const matchedCNs = allOfflineCNs.filter(cn => creditNoteBelongsToInvoice(cn, inv));
 
         if (matchedCNs.length > 0) {
           inv.creditNotes = inv.creditNotes || [];
@@ -1913,7 +1895,11 @@ export class BillingPage implements OnInit, OnDestroy {
 
   getSelectedCNInvoice(): any {
     if (!this.cnForm?.invoiceId || this.cnForm.invoiceId === 0) return null;
-    return this.invoices.find((i: any) => String(i.id) === String(this.cnForm.invoiceId)) || this.selectedCNInvoiceDetail;
+    const selected = this.invoices.find((i: any) => String(i.id) === String(this.cnForm.invoiceId));
+    if (selected) return selected;
+    return this.selectedCNInvoiceDetail && String(this.selectedCNInvoiceDetail.id) === String(this.cnForm.invoiceId)
+      ? this.selectedCNInvoiceDetail
+      : null;
   }
 
   get filteredCNItems(): any[] {
@@ -2478,6 +2464,18 @@ export class BillingPage implements OnInit, OnDestroy {
     const useGlobalMode = !this.cnForm.invoiceId || this.cnForm.invoiceId == 0 || hasGlobalItems || isOfflineInvoice;
 
     const cid = this.cnForm.customerId || this.selectedCNInvoiceDetail?.customerId || 0;
+    const selectedInv = this.getSelectedCNInvoice();
+    if (this.cnForm.invoiceId && this.cnForm.invoiceId !== 0) {
+      if (!selectedInv) {
+        this.showToastMsg('Could not verify the selected invoice. Please select it again.');
+        return;
+      }
+      const invoiceCustomerId = selectedInv.customerId ?? selectedInv.CustomerId ?? selectedInv.customer?.id;
+      if (invoiceCustomerId == null || String(invoiceCustomerId) !== String(cid)) {
+        this.showToastMsg('Selected invoice belongs to a different customer. Please reselect the customer and invoice.');
+        return;
+      }
+    }
     let customerName = this.cnForm.customerName;
     if ((!customerName || customerName.startsWith('Customer #') || customerName === 'Customer #?') && cid && this.customers?.length) {
       const cust = this.customers.find((c: any) => String(c.id) === String(cid));
@@ -2492,7 +2490,6 @@ export class BillingPage implements OnInit, OnDestroy {
     }
     this.cnForm.customerName = customerName;
 
-    const selectedInv = this.getSelectedCNInvoice();
     const invDocNo = selectedInv ? (selectedInv.invoiceNumber || selectedInv.docNo || this.getDocNo(selectedInv)) : '';
     const extraInfo = {
       customerName: customerName || (cid ? ('Customer #' + cid) : ''),

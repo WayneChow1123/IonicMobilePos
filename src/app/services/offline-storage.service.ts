@@ -308,6 +308,41 @@ export class OfflineStorageService {
     return `INV-${tid}-${timeStr}-${rand}`;
   }
 
+  /** Generate a compact daily sequence for invoices created while offline. */
+  public async generateOfflineInvoiceNumber(): Promise<string> {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const part = (type: string) => parts.find(p => p.type === type)?.value || '';
+    const datePrefix = `${part('year')}${part('month')}${part('day')}`;
+    const key = `offline_invoice_sequence_${datePrefix}`;
+
+    let maxSeen = 0;
+    const inspectNumber = (value: any) => {
+      const match = String(value || '').trim().match(new RegExp(`^${datePrefix}(\\d{2,})$`));
+      if (match) maxSeen = Math.max(maxSeen, Number(match[1]) || 0);
+    };
+
+    try {
+      const [invoices, queue] = await Promise.all([
+        this.getCache<any[]>('invoices_list').catch(() => [] as any[]),
+        this.getPendingQueue().catch(() => [] as any[])
+      ]);
+      for (const invoice of invoices || []) inspectNumber(invoice.invoiceNumber || invoice.InvoiceNumber);
+      for (const task of queue || []) {
+        if (task.type === 'CREATE_INVOICE') {
+          inspectNumber(task.payload?.invoiceNumber || task.payload?.orderNumber);
+        }
+      }
+    } catch { }
+
+    let stored = 0;
+    try { stored = Number(localStorage.getItem(key)) || 0; } catch { }
+    const next = Math.max(stored, maxSeen) + 1;
+    try { localStorage.setItem(key, String(next)); } catch { }
+    return `${datePrefix}${String(next).padStart(2, '0')}`;
+  }
+
   /**
    * 根据 ID 查询特定队列项
    */
