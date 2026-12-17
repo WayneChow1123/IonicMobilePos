@@ -1,6 +1,6 @@
 import { firstValueFrom } from 'rxjs';
 import { getInvoicePaymentStatus, getInvoicePaymentSummary, invoicePaymentSummaryHtml } from '../../utils/invoice-payment-summary';
-import { creditNoteBelongsToInvoice, sanitizeInvoiceCreditNotes } from '../../utils/invoice-credit-note-link';
+import { creditNoteBelongsToInvoice, removeQueuedDeletedCreditNotes, sanitizeInvoiceCreditNotes } from '../../utils/invoice-credit-note-link';
 import { inject } from '@angular/core';
 import { ProfileSettingsService } from '../../services/profile-settings.service';
 import { AlertService } from '../../services/alert.service';
@@ -596,8 +596,11 @@ export class InvoicesPage implements OnInit, OnDestroy {
   async applyOfflineCreditNotesToInvoices(invoices: any[]) {
     if (!Array.isArray(invoices) || invoices.length === 0) return;
     try {
-      for (const inv of invoices) sanitizeInvoiceCreditNotes(inv);
       const queue = await this.offlineStorage.getPendingQueue();
+      for (const inv of invoices) {
+        sanitizeInvoiceCreditNotes(inv);
+        removeQueuedDeletedCreditNotes(inv, queue);
+      }
       const queueCNs = queue
         .filter(q => q.type === 'CREATE_CN' || q.type === 'CREATE_GLOBAL_CN')
         .map(q => {
@@ -670,8 +673,9 @@ export class InvoicesPage implements OnInit, OnDestroy {
   async ensureInvoiceCreditNotes(inv: any) {
     if (!inv) return;
     try {
-      sanitizeInvoiceCreditNotes(inv);
       const queue = await this.offlineStorage.getPendingQueue();
+      sanitizeInvoiceCreditNotes(inv);
+      removeQueuedDeletedCreditNotes(inv, queue);
       const queueCNs = queue
         .filter(q => q.type === 'CREATE_CN' || q.type === 'CREATE_GLOBAL_CN')
         .map(q => {

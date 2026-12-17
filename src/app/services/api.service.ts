@@ -1,6 +1,6 @@
 import { mergeInvoiceRecords } from '../utils/invoice-identity';
 import { getInvoicePaymentStatus, getInvoicePaymentSummary } from '../utils/invoice-payment-summary';
-import { creditNoteBelongsToInvoice, sanitizeInvoiceCreditNotes } from '../utils/invoice-credit-note-link';
+import { creditNoteBelongsToInvoice, removeQueuedDeletedCreditNotes, sanitizeInvoiceCreditNotes } from '../utils/invoice-credit-note-link';
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Observable, of, from, throwError, firstValueFrom } from 'rxjs';
@@ -480,17 +480,40 @@ export class ApiService {
   private async updateCachedReturnCredit(previous: any, next?: any): Promise<void> {
     if (!previous || previous.createdAfterPayment || String(previous.cnNumber).startsWith('CN-CHG')) return;
     const invoices = await this.offlineStorage.getCache<any[]>('invoices_list') || [];
+    const previousInvoiceId = previous.invoiceId ?? previous.InvoiceId;
+    const previousInvoiceNumber = String(previous.invoiceNumber ?? previous.InvoiceNumber ?? '').trim().toLowerCase();
     for (const inv of invoices) {
-      if (String(inv.id) !== String(previous.invoiceId)) continue;
-      inv.creditNotes = (inv.creditNotes || []).filter((c: any) => String(c.id) !== String(previous.id));
+      const invoiceIds = [inv.id, inv.Id, inv.serverId, inv.offlineReferenceId, inv.clientId]
+        .filter(value => value != null).map(value => String(value));
+      const invoiceNumbers = [inv.invoiceNumber, inv.InvoiceNumber, inv.docNo]
+        .filter(value => value != null).map(value => String(value).trim().toLowerCase());
+      const linkedById = previousInvoiceId != null && invoiceIds.includes(String(previousInvoiceId));
+      const linkedByNumber = !!previousInvoiceNumber && invoiceNumbers.includes(previousInvoiceNumber);
+      if (!linkedById && !linkedByNumber) continue;
+      const previousId = previous.id ?? previous.Id;
+      const previousNumber = String(previous.cnNumber ?? previous.CNNumber ?? '');
+      inv.creditNotes = (inv.creditNotes || inv.CreditNotes || []).filter((c: any) =>
+        String(c.id ?? c.Id) !== String(previousId) && (!previousNumber || String(c.cnNumber ?? c.CNNumber ?? '') !== previousNumber));
+      inv.CreditNotes = inv.creditNotes;
       if (next) inv.creditNotes.push(next);
-      inv.cnTotal = Math.max(0, Number(inv.cnTotal ?? inv.CNTotal ?? previous.amount) - Number(previous.amount || 0) + Number(next?.amount || 0));
+      const totalCN = inv.creditNotes
+        .filter((c: any) => !String(c.cnNumber ?? c.CNNumber ?? '').startsWith('CN-CHG'))
+        .reduce((sum: number, c: any) => sum + Number(c.amount ?? c.Amount ?? 0), 0);
+      inv.cnTotal = Math.max(0, totalCN);
       inv.CNTotal = inv.cnTotal;
       inv.hasCreditNote = inv.HasCreditNote = inv.cnTotal > 0;
-      inv.balance = Math.max(0, Number(inv.totalAmount || 0) - Number(inv.paidAmount || 0) - Number(inv.creditUsed || 0) - inv.cnTotal);
+      inv.balance = Math.max(0,
+        Number(inv.totalAmount ?? inv.TotalAmount ?? 0)
+        - Number(inv.paidAmount ?? inv.PaidAmount ?? 0)
+        - Number(inv.creditUsed ?? inv.CreditUsed ?? 0)
+        - inv.cnTotal);
       inv.status = inv.balance <= 0.01 ? 'Paid' : Number(inv.paidAmount || 0) + Number(inv.creditUsed || 0) > 0 ? 'Partial' : 'Unpaid';
       const detail = await this.offlineStorage.getCache<any>('inv_detail_' + inv.id);
-      if (detail) await this.offlineStorage.setCache('inv_detail_' + inv.id, { ...detail, ...inv });
+      if (detail) await this.offlineStorage.setCache('inv_detail_' + inv.id, {
+        ...detail, ...inv, creditNotes: inv.creditNotes, CreditNotes: inv.creditNotes,
+        cnTotal: inv.cnTotal, CNTotal: inv.CNTotal, hasCreditNote: inv.hasCreditNote,
+        HasCreditNote: inv.HasCreditNote, balance: inv.balance, status: inv.status
+      });
     }
     await this.offlineStorage.setCache('invoices_list', invoices);
   }
@@ -1698,8 +1721,11 @@ export class ApiService {
   async applyOfflineCreditNotesToInvoicesList(invoices: any[]) {
     if (!Array.isArray(invoices) || invoices.length === 0) return;
     try {
-      for (const inv of invoices) sanitizeInvoiceCreditNotes(inv);
       const queue = await this.offlineStorage.getPendingQueue();
+      for (const inv of invoices) {
+        sanitizeInvoiceCreditNotes(inv);
+        removeQueuedDeletedCreditNotes(inv, queue);
+      }
       const queueCNs = queue
         .filter(q => q.type === 'CREATE_CN' || q.type === 'CREATE_GLOBAL_CN')
         .map(q => {

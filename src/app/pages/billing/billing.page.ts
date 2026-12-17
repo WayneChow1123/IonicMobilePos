@@ -1,6 +1,6 @@
 import { OfflineActivityComponent } from '../../components/offline-activity/offline-activity.component';
 import { getInvoicePaymentStatus, getInvoicePaymentSummary } from '../../utils/invoice-payment-summary';
-import { creditNoteBelongsToInvoice, sanitizeInvoiceCreditNotes } from '../../utils/invoice-credit-note-link';
+import { creditNoteBelongsToInvoice, removeQueuedDeletedCreditNotes, sanitizeInvoiceCreditNotes } from '../../utils/invoice-credit-note-link';
 import { inject } from '@angular/core';
 import { ProfileSettingsService } from '../../services/profile-settings.service';
 import { AlertService } from '../../services/alert.service';
@@ -782,8 +782,11 @@ export class BillingPage implements OnInit, OnDestroy {
   async applyOfflineCreditNotesToInvoices(invoices: any[]) {
     if (!Array.isArray(invoices) || invoices.length === 0) return;
     try {
-      for (const inv of invoices) sanitizeInvoiceCreditNotes(inv);
       const queue = await this.offlineStorage.getPendingQueue();
+      for (const inv of invoices) {
+        sanitizeInvoiceCreditNotes(inv);
+        removeQueuedDeletedCreditNotes(inv, queue);
+      }
       const queueCNs = queue
         .filter(q => q.type === 'CREATE_CN' || q.type === 'CREATE_GLOBAL_CN')
         .map(q => {
@@ -815,6 +818,7 @@ export class BillingPage implements OnInit, OnDestroy {
       }
 
       for (const inv of invoices) {
+        removeQueuedDeletedCreditNotes(inv, queue);
         sanitizeInvoiceCreditNotes(inv);
 
         const matchedCNs = allOfflineCNs.filter(cn => creditNoteBelongsToInvoice(cn, inv));
@@ -2595,33 +2599,6 @@ export class BillingPage implements OnInit, OnDestroy {
     if (!target || this.isDeletingCN) return;
     this.isDeletingCN = true;
     this.cdr.detectChanges();
-
-    const isOfflineCN = target.isOffline || String(target.id).startsWith('cn_');
-
-    if (isOfflineCN) {
-      await this.offlineStorage.removeQueueItem(String(target.id));
-      await this.offlineStorage.removeQueueItem('upd_cn_' + target.id);
-      await this.offlineStorage.removeQueueItem('del_cn_' + target.id);
-      await this.offlineStorage.refreshQueueCount();
-
-      this.creditNotes = this.creditNotes.filter(c => String(c.id) !== String(target.id));
-      this.filteredCreditNotes = this.filteredCreditNotes.filter(c => String(c.id) !== String(target.id));
-
-      const cached = await this.offlineStorage.getCache<any[]>('credit_notes_list') || [];
-      const updatedCache = cached.filter(c => String(c.id) !== String(target.id));
-      await this.offlineStorage.setCache('credit_notes_list', updatedCache);
-
-      this.isDeletingCN = false;
-      this.showToastMsg('Offline Credit Note deleted!');
-      this.showCNActionsDropdown = false;
-      if (this.currentView === 'cnDetails') {
-        this.openCNList();
-      } else {
-        this.loadCreditNotes();
-      }
-      this.cdr.detectChanges();
-      return;
-    }
 
     const invId = target.invoiceId != null && !isNaN(Number(target.invoiceId)) ? Number(target.invoiceId) : 0;
     const cnId = target.id;

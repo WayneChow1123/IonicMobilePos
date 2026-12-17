@@ -44,3 +44,31 @@ export function sanitizeInvoiceCreditNotes(invoice: any): void {
     - cnTotal
   );
 }
+
+/** Hide locally deleted CNs while their DELETE_CN operation is still pending sync. */
+export function removeQueuedDeletedCreditNotes(invoice: any, queue: any[]): void {
+  if (!invoice || !Array.isArray(queue)) return;
+  const deletes = queue.filter(task => task.type === 'DELETE_CN');
+  if (!deletes.length) return;
+  const notes = invoice.creditNotes ?? invoice.CreditNotes;
+  if (!Array.isArray(notes)) return;
+  const deletedIds = new Set(deletes.map(task => String(task.payload?.cnId ?? '')));
+  const deletedNumbers = new Set(deletes.map(task => String(task.payload?.cnNumber ?? '')));
+  const filtered = notes.filter((cn: any) =>
+    !deletedIds.has(String(cn.id ?? cn.Id ?? '')) &&
+    !deletedNumbers.has(String(cn.cnNumber ?? cn.CNNumber ?? ''))
+  );
+  if (filtered.length === notes.length) return;
+  invoice.creditNotes = filtered;
+  if (invoice.CreditNotes !== undefined) invoice.CreditNotes = filtered;
+  const cnTotal = filtered
+    .filter((cn: any) => !String(cn.cnNumber ?? cn.CNNumber ?? '').startsWith('CN-CHG'))
+    .reduce((sum: number, cn: any) => sum + (Number(cn.amount ?? cn.Amount) || 0), 0);
+  invoice.cnTotal = invoice.CNTotal = cnTotal;
+  invoice.hasCreditNote = invoice.HasCreditNote = cnTotal > 0.01;
+  invoice.balance = Math.max(0,
+    Number(invoice.totalAmount ?? invoice.TotalAmount ?? 0)
+    - Number(invoice.paidAmount ?? invoice.PaidAmount ?? 0)
+    - Number(invoice.creditUsed ?? invoice.CreditUsed ?? 0)
+    - cnTotal);
+}
