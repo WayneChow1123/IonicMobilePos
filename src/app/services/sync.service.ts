@@ -55,8 +55,8 @@ export class SyncService {
     try {
       Network.addListener('networkStatusChange', (status: any) => {
         if (status.connected) {
-          console.log('[SyncService] Network restored (Capacitor), triggering sync with forceRetry...');
-          this.syncPendingOrders().catch(e => console.error('[SyncService] Network trigger error:', e));
+          console.log('[SyncService] Network restored (Capacitor), checking local stores and syncing...');
+          this.syncPendingOrders(true).catch(e => console.error('[SyncService] Network trigger error:', e));
         }
       });
     } catch (e) {
@@ -68,7 +68,7 @@ export class SyncService {
       App.addListener('appStateChange', state => {
         if (state.isActive) {
           console.log('[SyncService] App resumed to foreground, triggering sync check...');
-          this.syncPendingOrders().catch(e => console.error('[SyncService] AppState trigger error:', e));
+          this.syncPendingOrders(true).catch(e => console.error('[SyncService] AppState trigger error:', e));
         }
       });
     } catch (e) {
@@ -79,24 +79,32 @@ export class SyncService {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
         console.log('[SyncService] Window online event fired, triggering sync...');
-        this.syncPendingOrders().catch(e => console.error('[SyncService] Window online trigger error:', e));
+        this.syncPendingOrders(true).catch(e => console.error('[SyncService] Window online trigger error:', e));
       });
       window.addEventListener('focus', () => {
-        this.syncPendingOrders().catch(e => console.error('[SyncService] Focus trigger error:', e));
+        this.syncPendingOrders(true).catch(e => console.error('[SyncService] Focus trigger error:', e));
       });
     }
 
-    // 4. 定时心跳轮询兜底（每 5 秒）：网络恢复时保证自动无感同步
+    // Check both stores: older app versions may have saved pending invoices
+    // in Dexie without leaving a matching operation-queue item.
     setInterval(() => {
       if (!this.isSyncing) {
-        this.offlineStorage.getPendingQueue().then(queue => {
-          if (queue && queue.length > 0) {
-            console.log('[SyncService] Heartbeat auto-sync trigger: pending items =', queue.length);
-            this.syncPendingOrders().catch(e => console.warn('[SyncService] Heartbeat sync error:', e));
-          }
-        });
+        Promise.all([this.offlineStorage.getPendingQueue(), this.localDb.getPendingOrders()])
+          .then(([queue, localInvoices]) => {
+            if (queue.length || localInvoices.length) {
+              console.log('[SyncService] Auto-sync check found local work:', { queued: queue.length, localInvoices: localInvoices.length });
+              this.syncPendingOrders(true).catch(e => console.warn('[SyncService] Heartbeat sync error:', e));
+            }
+          })
+          .catch(e => console.warn('[SyncService] Could not inspect local pending data:', e));
       }
     }, 5000);
+
+    // Reconcile and upload anything already persisted before this service starts.
+    setTimeout(() => {
+      this.syncPendingOrders(true).catch(e => console.warn('[SyncService] Startup sync check error:', e));
+    }, 1500);
   }
 
   /**
