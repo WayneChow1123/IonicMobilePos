@@ -6,6 +6,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { LocalDbService, FullOrder, SyncStatus } from './local-db.service';
 import { OfflineStorageService } from './offline-storage.service';
 import { ApiService } from './api.service';
+import { BackgroundSync, isNativeBackgroundSyncAvailable } from './background-sync.plugin';
 
 export interface SyncResult {
   successCount: number;
@@ -63,17 +64,28 @@ export class SyncService {
       console.warn('[SyncService] Capacitor Network listener unavailable, relying on window online:', e);
     }
 
-    // 监听 App 从后台切回前台
+    // 监听 App 前后台切换：
+    // - 切回前台时先合并原生 WorkManager 已在后台完成的结果，再触发同步检查
+    // - 切入后台时立即将最新待同步队列镜像到原生 SharedPreferences 并调度 WorkManager
     try {
       App.addListener('appStateChange', state => {
         if (state.isActive) {
-          console.log('[SyncService] App resumed to foreground, triggering sync check...');
+          console.log('[SyncService] App resumed to foreground, reconciling native sync results and checking queue...');
           this.syncPendingOrders(true).catch(e => console.error('[SyncService] AppState trigger error:', e));
+        } else {
+          this.pushQueueSnapshotToNative().catch(e => console.warn('[SyncService] Background snapshot error:', e));
         }
       });
     } catch (e) {
       console.warn('[SyncService] Capacitor App listener unavailable:', e);
     }
+
+    // 队列数量变动时自动同步快照到原生 Android WorkManager（同步过程中由 finally 统一推送）
+    this.offlineStorage.queueCount$.subscribe(() => {
+      if (!this.isSyncing) {
+        this.pushQueueSnapshotToNative().catch(() => { });
+      }
+    });
 
     // 浏览器 DOM online 事件兜底
     if (typeof window !== 'undefined') {
@@ -134,8 +146,13 @@ export class SyncService {
     let lastError: string | undefined;
 
     try {
-      if (!await this.checkNetworkConnected()) return { successCount: 0, failCount: 0, totalProcessed: 0 };
+      await this.reconcileNativeResults();
+      if (!await this.checkNetworkConnected()) {
+        await this.pushQueueSnapshotToNative();
+        return { successCount: 0, failCount: 0, totalProcessed: 0 };
+      }
       if (!(await this.offlineStorage.getPendingQueue()).length && !(await this.localDb.getPendingOrders()).length) {
+        await this.pushQueueSnapshotToNative();
         return { successCount: 0, failCount: 0, totalProcessed: 0 };
       }
       try { await this.api.verifyOfflineSyncSupport(); }
@@ -159,6 +176,7 @@ export class SyncService {
       }
 
     } finally {
+      await this.pushQueueSnapshotToNative();
       this.isSyncing = false;
       this.isSyncingSubject.next(false);
     }
@@ -704,6 +722,102 @@ export class SyncService {
       if (!serverId) throw error;
       await this.offlineStorage.mapServerId(type, id, serverId);
       return serverId;
+    }
+  }
+
+  /**
+   * 将当前待同步队列（含 Dexie 中尚未入队的旧订单）镜像到原生 Android WorkManager
+   */
+  public async pushQueueSnapshotToNative(): Promise<void> {
+    if (!isNativeBackgroundSyncAvailable()) return;
+    try {
+      const pendingOrders = await this.localDb.getPendingOrders();
+      for (const order of pendingOrders) {
+        const queued = await this.offlineStorage.getQueueItemById(order.clientId);
+        if (!queued) {
+          await this.offlineStorage.enqueue('CREATE_INVOICE', await this.buildInvoicePayload(order), order.clientId);
+        }
+      }
+      const queue = await this.offlineStorage.getPendingQueue();
+      const idMap = await this.offlineStorage.getCache<Record<string, number>>('server_id_map') || {};
+      const baseUrl = (this.api as any).baseUrl || '';
+      const deviceId = this.offlineStorage.getTerminalId();
+      await BackgroundSync.updateQueueSnapshot({
+        baseUrl,
+        deviceId,
+        tasks: queue,
+        idMap
+      });
+    } catch (e) {
+      console.warn('[SyncService] pushQueueSnapshotToNative failed:', e);
+    }
+  }
+
+  /**
+   * 回收原生 WorkManager 在 App 关闭期间已完成的同步结果，更新本地 IndexedDB 与 Dexie 状态
+   */
+  public async reconcileNativeResults(): Promise<number> {
+    if (!isNativeBackgroundSyncAvailable()) return 0;
+    try {
+      const res = await BackgroundSync.consumeResults();
+      const completedIds = Array.isArray(res?.completedIds) ? res.completedIds : [];
+      const newIdMap = res?.newIdMap || {};
+      const syncedInvoices = res?.syncedInvoices || {};
+      const failedTasks = res?.failedTasks || {};
+
+      let hasChanges = false;
+
+      if (Object.keys(newIdMap).length > 0) {
+        const existingMap = await this.offlineStorage.getCache<Record<string, number>>('server_id_map') || {};
+        for (const [k, v] of Object.entries(newIdMap)) {
+          const num = Number(v);
+          if (num > 0) {
+            existingMap[k] = num;
+            hasChanges = true;
+          }
+        }
+        await this.offlineStorage.setCache('server_id_map', existingMap);
+      }
+
+      for (const [taskId, serverId] of Object.entries(syncedInvoices)) {
+        const numId = Number(serverId);
+        if (numId > 0) {
+          try {
+            await this.localDb.markAsSynced(taskId, numId);
+          } catch { }
+          hasChanges = true;
+        }
+      }
+
+      for (const taskId of completedIds) {
+        await this.offlineStorage.completeQueueItem(taskId);
+        hasChanges = true;
+      }
+
+      for (const [taskId, meta] of Object.entries(failedTasks)) {
+        const item = await this.offlineStorage.getQueueItemById(taskId);
+        if (item) {
+          item.retryCount = meta.retryCount ?? item.retryCount;
+          if (meta.lastError) item.lastError = meta.lastError;
+          if (meta.status === 'failed') item.status = 'failed';
+          await this.offlineStorage.updateQueueItem(item);
+          hasChanges = true;
+        }
+      }
+
+      if (hasChanges) {
+        this.api.clearAllCache();
+        await this.offlineStorage.refreshQueueCount();
+        console.log('[SyncService] Reconciled native background sync results:', {
+          completed: completedIds.length,
+          mapped: Object.keys(newIdMap).length,
+          failed: Object.keys(failedTasks).length
+        });
+      }
+      return completedIds.length;
+    } catch (e) {
+      console.warn('[SyncService] reconcileNativeResults failed:', e);
+      return 0;
     }
   }
 

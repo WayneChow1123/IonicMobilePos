@@ -3,22 +3,95 @@
     <div class="deleted-header-row">
       <ion-button fill="clear" (click)="goBack()"><ion-icon name="chevron-back-outline"></ion-icon> Back</ion-button>
       <h1>Deleted Invoices</h1>
-      <ion-button fill="clear" (click)="load()" [disabled]="loading"><ion-icon name="refresh-outline"></ion-icon></ion-button>
+      <ion-button fill="clear" (click)="load()" [disabled]="loading || clearing"><ion-icon name="refresh-outline"></ion-icon></ion-button>
     </div>
   </ion-toolbar>
 </ion-header>
 <ion-content>
   <main class="deleted-page">
     <p class="deleted-note">Restore an invoice deleted from this device. Restoring applies its stock and account adjustments again.</p>
+
+    <!-- Search Bar (copied from Invoice Report Page) -->
+    <div class="invoices-search-wrapper" style="position:relative; margin-bottom: 12px;">
+      <ion-searchbar [(ngModel)]="searchTerm"
+        (ionInput)="onInvoiceSearchInput()"
+        (ionClear)="clearInvoiceSearch()"
+        placeholder="Search DOC NO or customer..."
+        style="--background:#fff;--border-radius:16px;--box-shadow:none;padding:0;margin-bottom:0;">
+      </ion-searchbar>
+
+      <!-- Active Keyword Filter Chip -->
+      <div class="active-keyword-chip-bar" *ngIf="selectedSearchKeyword">
+        <div class="chip-content">
+          <ion-icon name="funnel-outline"></ion-icon>
+          <span class="chip-label">Filtered by Keyword:</span>
+          <strong class="chip-val">{{ selectedSearchKeyword }}</strong>
+        </div>
+        <button type="button" class="chip-close-btn" (click)="clearSelectedKeyword()" title="Clear keyword filter">
+          <ion-icon name="close-circle"></ion-icon>
+        </button>
+      </div>
+
+      <!-- Keyword Suggestions Dropdown Panel -->
+      <div class="search-suggestions-panel" *ngIf="showSearchSuggestions && searchSuggestions.length > 0">
+        <div class="suggestions-header">
+          <div class="s-head-title">
+            <ion-icon name="sparkles-outline"></ion-icon>
+            <span>Select Keyword ({{ searchSuggestions.length }})</span>
+          </div>
+          <button type="button" class="close-suggestions-btn" (click)="showSearchSuggestions = false">
+            <ion-icon name="close-outline"></ion-icon>
+          </button>
+        </div>
+        <div class="suggestions-list">
+          <div *ngFor="let s of searchSuggestions" class="suggestion-item" (click)="selectKeywordSuggestion(s)">
+            <div class="suggestion-icon" [class.customer]="s.type === 'customer'" [class.doc]="s.type === 'docNo'">
+              <ion-icon [name]="s.type === 'customer' ? 'business-outline' : 'receipt-outline'"></ion-icon>
+            </div>
+            <div class="suggestion-info">
+              <div class="suggestion-title">{{ s.displayTitle }}</div>
+              <div class="suggestion-sub">{{ s.subtitle }}</div>
+            </div>
+            <div class="suggestion-right">
+              <span class="suggestion-badge" *ngIf="s.count > 0">{{ s.count }} inv</span>
+              <ion-icon name="chevron-forward-outline" class="suggestion-arrow"></ion-icon>
+            </div>
+          </div>
+
+          <div class="suggestion-item view-all" (click)="viewAllSearchMatches()">
+            <div class="suggestion-icon all">
+              <ion-icon name="search-outline"></ion-icon>
+            </div>
+            <div class="suggestion-info">
+              <div class="suggestion-title">Show all invoices for "{{ searchTerm }}"</div>
+              <div class="suggestion-sub">Display all matching invoices without keyword filter</div>
+            </div>
+            <ion-icon name="arrow-forward-outline" class="suggestion-arrow"></ion-icon>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Clear History Action Bar -->
+    <div class="deleted-actions-row" *ngIf="invoices.length > 0">
+      <span class="deleted-count">{{ filteredInvoices.length }} / {{ invoices.length }} invoice{{ invoices.length > 1 ? 's' : '' }}</span>
+      <ion-button fill="outline" color="danger" size="small" class="clear-history-btn" (click)="clearHistory()" [disabled]="clearing || loading">
+        <ion-icon slot="start" name="trash-outline"></ion-icon>
+        {{ clearing ? 'Clearing...' : 'Clear History' }}
+      </ion-button>
+    </div>
+
     <p class="deleted-error" *ngIf="error">{{ error }}</p>
     <p class="deleted-empty" *ngIf="!loading && !error && invoices.length === 0">No deleted invoices.</p>
-    <article class="deleted-card" *ngFor="let invoice of invoices">
+    <p class="deleted-empty" *ngIf="!loading && !error && invoices.length > 0 && filteredInvoices.length === 0">No matching deleted invoices.</p>
+
+    <article class="deleted-card" *ngFor="let invoice of filteredInvoices">
       <div class="deleted-card-heading">
         <div><strong>{{ invoice.customerName || ('Customer #' + invoice.customerId) }}</strong><small>{{ invoice.invoiceNumber || ('Invoice #' + invoice.id) }}</small></div>
         <b>RM {{ invoice.totalAmount | number:'1.2-2' }}</b>
       </div>
       <div class="deleted-meta">{{ invoice.invoiceDate | date:'dd/MM/yyyy HH:mm':'+0800' }} · Deleted {{ invoice.deletedAt | date:'dd/MM/yyyy HH:mm':'+0800' }}</div>
-      <ion-button expand="block" (click)="restore(invoice)" [disabled]="restoringId !== null">{{ restoringId === invoice.id ? 'Restoring...' : 'Restore Invoice' }}</ion-button>
+      <ion-button expand="block" (click)="restore(invoice)" [disabled]="restoringId !== null || clearing">{{ restoringId === invoice.id ? 'Restoring...' : 'Restore Invoice' }}</ion-button>
     </article>
   </main>
 </ion-content>

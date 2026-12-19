@@ -92,6 +92,11 @@ export class ApiService {
     );
   }
 
+  clearDeletedInvoices(): Observable<any> {
+    const operationId = this.offlineStorage.generateId();
+    return this.http.delete(this.baseUrl + '/Invoice/ClearDeletedInvoices/invoices/deleted', this.operationOptions(operationId));
+  }
+
   private operationOptions(operationId?: string, source: 'online' | 'offline-sync' = 'online'): { headers: Record<string, string> } {
     if (operationId) this.offlineStorage.registerAttempt(operationId);
     const headers: Record<string, string> = {

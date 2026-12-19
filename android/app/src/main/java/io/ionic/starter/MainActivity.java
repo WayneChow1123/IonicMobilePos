@@ -15,8 +15,17 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(BackgroundSyncPlugin.class);
         super.onCreate(savedInstanceState);
         checkAndRequestPermissions();
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        try {
+            BackgroundSyncPlugin.enqueueWork(getApplicationContext());
+        } catch (Exception ignored) { }
     }
 
     private void checkAndRequestPermissions() {

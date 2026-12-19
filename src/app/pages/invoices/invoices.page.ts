@@ -1558,16 +1558,85 @@ export class InvoicesPage implements OnInit, OnDestroy {
       this.cdr.detectChanges();
     };
 
+    // Helper to build selectedInvoice + editForm immediately from any invoice/details object
+    const applyInvoiceToModal = (sourceDetails: any, rawItems: any[]) => {
+      const custId = sourceDetails.customerId ?? sourceDetails.CustomerId ?? invoice.customerId ?? invoice.CustomerId ?? 0;
+      this.selectedCustomerDetail = this.customers.find(c => c.id === custId);
+      const hasValidItems = Array.isArray(rawItems) && rawItems.length > 0;
+      const invNum = sourceDetails.docNo || sourceDetails.invoiceNumber || invoice.docNo || invoice.invoiceNumber || this.getDocNo(sourceDetails);
+      const term = sourceDetails.termType || sourceDetails.TermType || invoice.termType || 'CASH SALE';
+
+      const tot = Number(sourceDetails.totalAmount ?? invoice.totalAmount ?? 0);
+      const paid = Number(sourceDetails.paidAmount ?? invoice.paidAmount ?? 0);
+      const cred = Number(sourceDetails.creditUsed ?? invoice.creditUsed ?? 0);
+      const paymentState = { ...invoice, ...sourceDetails, totalAmount: tot, paidAmount: paid, creditUsed: cred };
+      const effectiveBal = getInvoicePaymentSummary(paymentState).balance;
+      const consistentStatus = getInvoicePaymentStatus(paymentState);
+
+      this.selectedInvoice = {
+        ...sourceDetails,
+        id: invoice.id,
+        customerName: sourceDetails.customerName || invoice.customerName,
+        customerId: custId,
+        status: consistentStatus,
+        balance: effectiveBal
+      };
+
+      this.editForm = {
+        customerId: custId,
+        customerName: sourceDetails.customerName || invoice.customerName || this.selectedCustomerDetail?.name || '',
+        invoiceNumber: invNum,
+        invoiceDate: this.formatForDatetimeLocal(sourceDetails.invoiceDate || this.getMYSDate()),
+        remark: sourceDetails.remark || '',
+        termType: term,
+        status: consistentStatus,
+        items: hasValidItems
+          ? rawItems.map((i: any) => ({
+            productId: i.productId ?? i.ProductId ?? 0,
+            quantity: i.quantity ?? i.Quantity ?? 1,
+            unitPrice: i.unitPrice ?? i.UnitPrice ?? null,
+            productName: i.productName ?? i.ProductName ?? this.getProductName(i.productId ?? i.ProductId),
+            returnedQuantity: i.returnedQuantity ?? i.ReturnedQuantity ?? 0,
+            remark: i.remark ?? i.Remark ?? ''
+          }))
+          : []
+      };
+      if (this.selectedInvoice) {
+        this.selectedInvoice.items = this.editForm.items;
+      }
+      return { custId, tot, paid, effectiveBal, consistentStatus, hasValidItems };
+    };
+
     // 如果处于断网状态，直接调用离线降级渲染打开页面
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       await renderOfflineFallback();
       return;
     }
 
-    this.isLoading = true;
+    // ✅ 立即打开详情页（0ms 响应，不再隐藏列表卡顿 1–3 秒），先用内存/缓存渲染，再后台静默刷新最新数据
+    const initialItems = invoice.items || invoice.Items || [];
+    applyInvoiceToModal(invoice, initialItems);
+    this.showModal = true;
+    this.cdr.detectChanges();
+
+    const targetInvoiceId = String(invoice.id);
+    // 若列表项暂无明细，先从本地详情缓存秒补
+    if (!Array.isArray(initialItems) || initialItems.length === 0) {
+      this.offlineStorage.getCache<any>('inv_detail_' + invoice.id).then(cached => {
+        if (!this.showModal || String(this.selectedInvoice?.id) !== targetInvoiceId) return;
+        const cachedItems = cached?.items || cached?.Items;
+        if (cached && Array.isArray(cachedItems) && cachedItems.length > 0 && (!this.editForm.items || this.editForm.items.length === 0)) {
+          applyInvoiceToModal(cached, cachedItems);
+          this.cdr.detectChanges();
+        }
+      }).catch(() => { });
+    }
+
     this.api.getInvoiceDetails(invoice.id).subscribe({
       next: async (res: any) => {
-        this.isLoading = false;
+        // 如果用户已关闭或切换到了另一张发票，忽略过期响应
+        if (!this.showModal || String(this.selectedInvoice?.id) !== targetInvoiceId) return;
+
         if (res && res.creditNotes) {
           res.creditNotes = this.mergeInvoiceCreditNotes(res.creditNotes);
         }
@@ -1602,50 +1671,15 @@ export class InvoicesPage implements OnInit, OnDestroy {
           } catch { }
         }
 
-        const custId = details.customerId ?? details.CustomerId ?? invoice.customerId ?? invoice.CustomerId ?? 0;
-        this.selectedCustomerDetail = this.customers.find(c => c.id === custId);
-        this.selectedInvoice = { ...details, customerName: details.customerName || invoice.customerName, customerId: custId };
+        if (!this.showModal || String(this.selectedInvoice?.id) !== targetInvoiceId) return;
+
+        const { custId, tot, paid, effectiveBal, consistentStatus, hasValidItems } = applyInvoiceToModal(details, rawSuccessItems || []);
         this.ensureInvoiceCreditNotes(this.selectedInvoice).then(() => this.cdr.detectChanges());
         const customerId = Number(custId);
         if (customerId) {
           this.loadCustomerProductPrices(customerId);
         }
-        const hasSuccessItems = Array.isArray(rawSuccessItems) && rawSuccessItems.length > 0;
-        const invNum = details.docNo || details.invoiceNumber || invoice.docNo || invoice.invoiceNumber || this.getDocNo(details);
-        const term = details.termType || details.TermType || invoice.termType || 'CASH SALE';
-        const isCash = (term === 'CASH SALE' || term === 'Cash');
-        const isCreditTerm = (term === 'On Credit' || term === 'Net 30 Days');
 
-        const tot = Number(details.totalAmount ?? invoice.totalAmount ?? 0);
-        const paid = Number(details.paidAmount ?? invoice.paidAmount ?? 0);
-        const cred = Number(details.creditUsed ?? invoice.creditUsed ?? 0);
-        const paymentState = { ...invoice, ...details, totalAmount: tot, paidAmount: paid, creditUsed: cred };
-        const effectiveBal = getInvoicePaymentSummary(paymentState).balance;
-        const consistentStatus = getInvoicePaymentStatus(paymentState);
-        if (this.selectedInvoice) {
-          this.selectedInvoice.status = consistentStatus;
-          this.selectedInvoice.balance = effectiveBal;
-        }
-
-        this.editForm = {
-          customerId: custId,
-          customerName: details.customerName || invoice.customerName || this.selectedCustomerDetail?.name || '',
-          invoiceNumber: invNum,
-          invoiceDate: this.formatForDatetimeLocal(details.invoiceDate || this.getMYSDate()),
-          remark: details.remark || '',
-          termType: term,
-          status: consistentStatus,
-          items: hasSuccessItems
-            ? rawSuccessItems.map((i: any) => ({
-              productId: i.productId ?? i.ProductId ?? 0,
-              quantity: i.quantity ?? i.Quantity ?? 1,
-              unitPrice: i.unitPrice ?? i.UnitPrice ?? null,
-              productName: i.productName ?? i.ProductName ?? this.getProductName(i.productId ?? i.ProductId),
-              returnedQuantity: i.returnedQuantity ?? i.ReturnedQuantity ?? 0,
-              remark: i.remark ?? i.Remark ?? ''
-            }))
-            : []
-        };
         // 保证列表中的该张发票数据与后端实时详情绝对一致
         const matchingInList = this.invoices.find(inv => inv.id === invoice.id);
         if (matchingInList) {
@@ -1660,16 +1694,18 @@ export class InvoicesPage implements OnInit, OnDestroy {
         }
 
         // 自愈保存至本地离线缓存（仅当存在 items 时保存，避免覆盖有效数据）
-        if (hasSuccessItems) {
+        if (hasValidItems) {
           await this.offlineStorage.setCache('inv_detail_' + invoice.id, details);
         }
 
-        this.showModal = true;
         this.cdr.detectChanges();
       },
-      error: async (err) => {
-        // 请求失败（服务器不通或半断网），同样执行降级展示
-        await renderOfflineFallback();
+      error: async () => {
+        if (!this.showModal || String(this.selectedInvoice?.id) !== targetInvoiceId) return;
+        // 若当前已显示详情但缺明细，静默从缓存兜底
+        if (!this.editForm.items || this.editForm.items.length === 0) {
+          await renderOfflineFallback();
+        }
       }
     });
   }
