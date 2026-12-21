@@ -9,6 +9,7 @@ import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
+import androidx.work.OutOfQuotaPolicy;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
@@ -107,22 +108,35 @@ public class BackgroundSyncPlugin extends Plugin {
         }
     }
 
+    public static void enqueueWorkIfNeeded(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
+        String tasksJson = prefs.getString(BackgroundSyncWorker.KEY_PENDING_TASKS, "[]");
+        if (tasksJson != null && !tasksJson.trim().equals("[]") && !tasksJson.trim().isEmpty()) {
+            enqueueWork(context, ExistingWorkPolicy.KEEP);
+        }
+    }
+
     public static void enqueueWork(Context context) {
+        enqueueWork(context, ExistingWorkPolicy.REPLACE);
+    }
+
+    public static void enqueueWork(Context context, ExistingWorkPolicy policy) {
         Constraints constraints = new Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build();
 
         OneTimeWorkRequest oneTime = new OneTimeWorkRequest.Builder(BackgroundSyncWorker.class)
                 .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS)
                 .build();
 
         WorkManager.getInstance(context)
-                .enqueueUniqueWork(UNIQUE_ONETIME_WORK, ExistingWorkPolicy.REPLACE, oneTime);
+                .enqueueUniqueWork(UNIQUE_ONETIME_WORK, policy, oneTime);
 
         PeriodicWorkRequest periodic = new PeriodicWorkRequest.Builder(BackgroundSyncWorker.class, 15, TimeUnit.MINUTES)
                 .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS)
                 .build();
 
         WorkManager.getInstance(context)

@@ -5,6 +5,7 @@ import { filter } from 'rxjs/operators';
 import { App } from '@capacitor/app';
 import Swal from 'sweetalert2';
 import { SyncService } from './services/sync.service';
+import { AlertService } from './services/alert.service';
 
 @Component({
   selector: 'app-root',
@@ -28,7 +29,8 @@ export class AppComponent implements OnInit {
     private router: Router, 
     private navCtrl: NavController,
     private platform: Platform,
-    private syncService: SyncService
+    private syncService: SyncService,
+    private alertService: AlertService
   ) {
     // Initializing custom font size scaling from localStorage
     try {
@@ -76,6 +78,21 @@ export class AppComponent implements OnInit {
     this.platform.ready().then(() => {
       this.checkAndRequestMandatoryPermissions();
       this.setupHardwareBackButton();
+
+      this.syncService.syncCompleted$.subscribe(result => {
+        if (result && result.successCount > 0) {
+          const invCount = result.invoiceCount || 0;
+          let msg: string;
+          if (invCount > 0 && invCount === result.successCount) {
+            msg = `Sync complete: ${invCount} invoice${invCount > 1 ? 's' : ''} synced.`;
+          } else if (invCount > 0) {
+            msg = `Sync complete: ${invCount} invoice${invCount > 1 ? 's' : ''} synced (${result.successCount} total items).`;
+          } else {
+            msg = `Sync complete: ${result.successCount} offline item${result.successCount > 1 ? 's' : ''} synced.`;
+          }
+          this.alertService.toast(msg, 'success');
+        }
+      });
       
       // When user returns from system Settings to the app, check permissions again
       App.addListener('appStateChange', (state) => {

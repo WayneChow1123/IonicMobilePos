@@ -12,6 +12,7 @@ export interface SyncResult {
   successCount: number;
   failCount: number;
   totalProcessed: number;
+  invoiceCount?: number;
   lastError?: string;
 }
 
@@ -143,6 +144,7 @@ export class SyncService {
     this.isSyncingSubject.next(true);
     let successCount = 0;
     let failCount = 0;
+    let invoiceCount = 0;
     let lastError: string | undefined;
 
     try {
@@ -171,6 +173,7 @@ export class SyncService {
       const offlineRes = await this.syncOfflineTasks(forceRetry);
       successCount += offlineRes.successCount;
       failCount += offlineRes.failCount;
+      invoiceCount += offlineRes.invoiceCount;
       if (!lastError && offlineRes.lastError) {
         lastError = offlineRes.lastError;
       }
@@ -185,6 +188,7 @@ export class SyncService {
       successCount,
       failCount,
       totalProcessed: successCount + failCount,
+      invoiceCount,
       lastError
     };
 
@@ -344,9 +348,10 @@ export class SyncService {
    * - UPDATE_CN: 点数单修改
    * - DELETE_CN: 点数单删除
    */
-  private async syncOfflineTasks(forceRetry: boolean = false): Promise<{ successCount: number; failCount: number; lastError?: string }> {
+  private async syncOfflineTasks(forceRetry: boolean = false): Promise<{ successCount: number; failCount: number; invoiceCount: number; lastError?: string }> {
     let successCount = 0;
     let failCount = 0;
+    let invoiceCount = 0;
     let lastError: string | undefined;
 
     try {
@@ -543,6 +548,7 @@ export class SyncService {
             }
             await this.offlineStorage.completeQueueItem(task.id);
             successCount++;
+            invoiceCount++;
           } else if (task.type === 'UPDATE_INVOICE') {
             console.log('[SyncService] Processing UPDATE_INVOICE:', task.id, task.payload);
             const rawData = task.payload?.data || task.payload || {};
@@ -707,7 +713,7 @@ export class SyncService {
       console.warn('[SyncService] Offline tasks check error:', e);
     }
 
-    return { successCount, failCount, lastError };
+    return { successCount, failCount, invoiceCount, lastError };
   }
 
   private async resolveId(type: 'invoice' | 'customer' | 'product' | 'category' | 'cn' | 'payment', id: any): Promise<number> {

@@ -12,11 +12,13 @@ import java.util.List;
 
 public class MainActivity extends BridgeActivity {
     private static final int PERMISSION_REQUEST_CODE = 1001;
+    private static final int NOTIFICATION_PERMISSION_CODE = 1002;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(BackgroundSyncPlugin.class);
         super.onCreate(savedInstanceState);
+        BackgroundSyncWorker.ensureNotificationChannel(getApplicationContext());
         checkAndRequestPermissions();
     }
 
@@ -24,7 +26,7 @@ public class MainActivity extends BridgeActivity {
     public void onPause() {
         super.onPause();
         try {
-            BackgroundSyncPlugin.enqueueWork(getApplicationContext());
+            BackgroundSyncPlugin.enqueueWorkIfNeeded(getApplicationContext());
         } catch (Exception ignored) { }
     }
 
@@ -51,6 +53,13 @@ public class MainActivity extends BridgeActivity {
 
         if (!permissionsNeeded.isEmpty()) {
             ActivityCompat.requestPermissions(this, permissionsNeeded.toArray(new String[0]), PERMISSION_REQUEST_CODE);
+        }
+
+        // Request POST_NOTIFICATIONS separately on Android 13+ so it isn't dropped by Bluetooth/Location prompts
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_PERMISSION_CODE);
+            }
         }
     }
 }

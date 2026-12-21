@@ -1,13 +1,23 @@
 package io.ionic.starter;
 
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.os.Build;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
+import androidx.work.ForegroundInfo;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
@@ -48,6 +58,9 @@ public class BackgroundSyncWorker extends Worker {
     public static final String KEY_LAST_ERROR = "last_error";
 
     private static final int MAX_RETRY_LIMIT = 5;
+    public static final String NOTIFICATION_CHANNEL_ID = "mobilepos_sync_alerts_v2";
+    private static final int SYNC_NOTIFICATION_ID = 2001;
+    private static final int FOREGROUND_NOTIFICATION_ID = 2002;
     private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");
     private static final Object SYNC_LOCK = new Object();
 
@@ -59,6 +72,23 @@ public class BackgroundSyncWorker extends Worker {
 
     public BackgroundSyncWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
+    }
+
+    @NonNull
+    @Override
+    public ForegroundInfo getForegroundInfo() {
+        Context context = getApplicationContext();
+        ensureNotificationChannel(context);
+        int icon = context.getApplicationInfo().icon;
+        if (icon == 0) icon = android.R.drawable.stat_notify_sync;
+        android.app.Notification notification = new NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
+                .setSmallIcon(icon)
+                .setContentTitle("MobilePOS")
+                .setContentText("Syncing offline invoices...")
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setOngoing(true)
+                .build();
+        return new ForegroundInfo(FOREGROUND_NOTIFICATION_ID, notification);
     }
 
     @NonNull
@@ -123,6 +153,7 @@ public class BackgroundSyncWorker extends Worker {
             boolean shouldRetry = false;
             List<JSONObject> remaining = new ArrayList<>();
             int successCount = 0;
+            int invoiceSyncedCount = 0;
             String lastError = null;
 
             for (int i = 0; i < tasks.size(); i++) {
@@ -152,6 +183,9 @@ public class BackgroundSyncWorker extends Worker {
                     }
                     failedTasks.remove(taskId);
                     successCount++;
+                    if ("CREATE_INVOICE".equals(type)) {
+                        invoiceSyncedCount++;
+                    }
                     Log.i(TAG, "Synced task: " + type + " (" + taskId + ")");
                 } catch (NetworkSyncException ne) {
                     Log.w(TAG, "Network error on task " + taskId + ": " + ne.getMessage());
@@ -212,7 +246,11 @@ public class BackgroundSyncWorker extends Worker {
             }
             editor.apply();
 
-            Log.i(TAG, "Background sync finished. success=" + successCount + ", remaining=" + remaining.size() + ", retry=" + shouldRetry);
+            if (successCount > 0) {
+                sendSyncNotification(context, invoiceSyncedCount, successCount, remaining.size());
+            }
+
+            Log.i(TAG, "Background sync finished. success=" + successCount + ", invoices=" + invoiceSyncedCount + ", remaining=" + remaining.size() + ", retry=" + shouldRetry);
             return shouldRetry ? Result.retry() : Result.success();
         }
     }
@@ -680,6 +718,76 @@ public class BackgroundSyncWorker extends Worker {
             return new JSONArray(prefs.getString(key, "[]"));
         } catch (Exception e) {
             return new JSONArray();
+        }
+    }
+
+    public static void ensureNotificationChannel(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager == null) return;
+            NotificationChannel channel = new NotificationChannel(
+                    NOTIFICATION_CHANNEL_ID,
+                    "Offline Sync Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            channel.setDescription("Alerts when offline invoices and tasks finish syncing in the background.");
+            channel.enableVibration(true);
+            channel.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
+            manager.createNotificationChannel(channel);
+        }
+    }
+
+    private void sendSyncNotification(Context context, int invoiceCount, int totalSynced, int remainingCount) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    Log.i(TAG, "POST_NOTIFICATIONS not granted, skipping sync notification.");
+                    return;
+                }
+            }
+
+            ensureNotificationChannel(context);
+
+            String title = "MobilePOS Sync Complete";
+            String message;
+            if (invoiceCount > 0 && invoiceCount == totalSynced) {
+                message = invoiceCount + (invoiceCount == 1 ? " invoice synced." : " invoices synced.");
+            } else if (invoiceCount > 0) {
+                message = invoiceCount + (invoiceCount == 1 ? " invoice synced (" : " invoices synced (") + totalSynced + " total items).";
+            } else {
+                message = totalSynced + (totalSynced == 1 ? " offline item synced." : " offline items synced.");
+            }
+            if (remainingCount > 0) {
+                message += " " + remainingCount + " pending.";
+            }
+
+            Intent openIntent = new Intent(context, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                flags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            PendingIntent pendingIntent = PendingIntent.getActivity(context, 0, openIntent, flags);
+
+            int icon = context.getApplicationInfo().icon;
+            if (icon == 0) icon = android.R.drawable.stat_notify_sync;
+
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
+                    .setSmallIcon(icon)
+                    .setContentTitle(title)
+                    .setContentText(message)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(message))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setDefaults(NotificationCompat.DEFAULT_ALL)
+                    .setAutoCancel(true)
+                    .setContentIntent(pendingIntent);
+
+            NotificationManagerCompat.from(context).notify(SYNC_NOTIFICATION_ID, builder.build());
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to post sync notification: " + e.getMessage());
         }
     }
 
