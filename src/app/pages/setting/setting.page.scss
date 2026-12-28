@@ -1,9 +1,18 @@
-﻿ion-content {
+ion-content {
   --background: #F0EBE3;
 }
 
 .setting-container {
-  padding: 16px 20px 88px;
+  padding: 16px 20px calc(116px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .setting-container {
+    padding-bottom: calc(172px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.setting-container {
   max-width: 1100px;
   margin: 0 auto;
   min-height: 100%;
