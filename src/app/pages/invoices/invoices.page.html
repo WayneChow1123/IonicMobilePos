@@ -893,36 +893,15 @@
         <div class="receipt-totals">
           <div class="total-row"><span>GROSS TOTAL</span><span>RM {{ receiptPaymentSummary.gross | number:'1.2-2' }}</span></div>
           <div class="total-row"><span>TAX TOTAL</span><span>RM {{ previewData?.taxTotal || '0.00' }}</span></div>
-          <!-- 退货行 (如果有) -->
-          <div *ngIf="receiptPaymentSummary.returns > 0" class="total-row cn-deduct">
-            <span>RETURNS (CN)</span>
-            <span>- RM {{ receiptPaymentSummary.returns | number:'1.2-2' }}</span>
-          </div>
           <!-- 信用抵扣行 (如果有) -->
           <div *ngIf="receiptPaymentSummary.creditUsed > 0" class="total-row" style="color:#5c85d6;">
             <span>CREDIT USED</span>
             <span>- RM {{ receiptPaymentSummary.creditUsed | number:'1.2-2' }}</span>
           </div>
         </div>
-        <div *ngIf="getReceiptCreditNotes().length > 0" class="receipt-divider-thin"></div>
-        <div *ngIf="getReceiptCreditNotes().length > 0" class="receipt-cn-section">
-          <div class="cn-header">TRANSACTION DETAILS</div>
-          <div *ngFor="let cn of getReceiptCreditNotes()" class="cn-row" style="border-bottom:1px solid #f1f2f6; padding-bottom:8px; margin-bottom:8px;">
-            <div class="cn-row-left">
-              <span class="cn-number" style="display:block;">{{ cn.cnNumber || 'CN-' + cn.id }} [{{ (cn.cnNumber || '').startsWith('CN-CHG') ? 'CHANGE SAVED' : 'Refund' }}]</span>
-              <span class="cn-reason" style="display:block; font-style:italic;">{{ cn.reason }}</span>
-              <div *ngIf="cn.items && cn.items.length > 0" style="margin-top:6px;">
-                <div *ngFor="let cni of cn.items" style="font-size:12px; color:#2f3542; margin-left:8px; font-weight:600;">
-                  • {{ cni.productName }} x {{ cni.quantity }}
-                </div>
-              </div>
-            </div>
-            <span class="cn-amount" style="font-weight:800;">- RM {{ cn.amount | number:'1.2-2' }}</span>
-          </div>
-        </div>
         <div class="receipt-net">
           <span class="net-label">NET AMOUNT</span>
-          <span class="net-value">RM {{ getReceiptNetAmount() | number:'1.2-2' }}</span>
+          <span class="net-value">RM {{ getLivePreviewNetAmount() | number:'1.2-2' }}</span>
         </div>
         <div class="receipt-payment-status">
           <span class="payment-status-label">PAYMENT STATUS</span>
@@ -939,7 +918,7 @@
           </div>
           <div class="payment-detail-row balance" style="border-top: 1px solid #eee; margin-top: 5px; padding-top: 5px;">
             <span style="font-weight:800;">BALANCE DUE</span>
-            <span style="font-weight:800;">RM {{ getReceiptBalance() | number:'1.2-2' }}</span>
+            <span style="font-weight:800;">RM {{ getLivePreviewBalance() | number:'1.2-2' }}</span>
           </div>
         </div>
         

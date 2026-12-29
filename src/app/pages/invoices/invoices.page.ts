@@ -197,6 +197,14 @@ export class InvoicesPage implements OnInit, OnDestroy {
   getReceiptNetAmount(): number { return this.receiptPaymentSummary.net; }
   getReceiptBalance(): number { return this.receiptPaymentSummary.balance; }
 
+  // Live Preview only: do not deduct CN (returns) from the displayed amount
+  getLivePreviewNetAmount(): number {
+    return Math.max(0, this.receiptPaymentSummary.gross - this.receiptPaymentSummary.creditUsed);
+  }
+  getLivePreviewBalance(): number {
+    return Math.max(0, this.getLivePreviewNetAmount() - this.receiptPaymentSummary.paid);
+  }
+
   getInvoiceDisplayTotal(invoice: any): number {
     if (!invoice) return 0;
     const total = Number(invoice.totalAmount ?? invoice.TotalAmount ?? 0);
@@ -2171,6 +2179,7 @@ export class InvoicesPage implements OnInit, OnDestroy {
           // 关键：立即关闭新建表单，并清除 directEntry，防止页面被导航回 Billing
           this.showModal = false;
           this.isEditing = false;
+          this.isEditMode = false;
           this.isDirectEntry = false;
 
           const invTotal = res?.totalAmount || roundedTotal;
@@ -2899,11 +2908,12 @@ export class InvoicesPage implements OnInit, OnDestroy {
   closeLivePreview() {
     this.showCheckPreview = false;
     this.previewData = null;
-    this.selectedInvoice = null;
-    this.showModal = false;
-    this.isEditing = false;
-    this.loadInvoices();
-    this.filterInvoices();
+    // Back returns to Invoice Details (read-only view mode) when an invoice is open
+    if (this.selectedInvoice) {
+      const inv = this.selectedInvoice;
+      this.openEditModal(inv);
+      return;
+    }
     this.cdr.detectChanges();
   }
 

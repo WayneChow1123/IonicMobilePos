@@ -2095,20 +2095,54 @@ export class ApiService {
 
     const executeOfflineDeleteInvoice = async () => {
       const queue = await this.offlineStorage.getPendingQueue();
-      const dependencies = queue.filter(q => !['CREATE_INVOICE', 'UPDATE_INVOICE', 'DELETE_INVOICE'].includes(q.type) &&
-        (String(q.payload?.invoiceId) === String(id) ||
-          q.payload?.data?.payments?.some((p: any) => String(p.invoiceId) === String(id))));
-      const payments = await this.offlineStorage.getCache<any[]>('payments_list') || [];
-      const credits = await this.offlineStorage.getCache<any[]>('credit_notes_list') || [];
       const create = queue.find(q => q.type === 'CREATE_INVOICE' && q.id === String(id));
       const changeId = create?.payload?.offlineChangeCreditNoteId;
       const usedChange = changeId && (queue.some(q => q.type === 'USE_CN' && String(q.payload?.cnId) === String(changeId)) ||
         queue.some(q => q.id !== String(id) && (q.payload?.offlineCreditReservations || []).some((r: any) => String(r.cnId) === String(changeId))));
       if (usedChange) throw new Error('Cancel dependent credit applications before deleting this invoice');
-      if (dependencies.length || payments.some(p => String(p.invoiceId) === String(id)) ||
-        credits.some(c => String(c.invoiceId) === String(id) && String(c.id) !== String(changeId))) {
-        throw new Error('Delete related payments and credit notes before deleting this invoice');
+
+      // Bulk payments span multiple invoices, so keep blocking if one references this invoice
+      const bulkPaymentDependencies = queue.filter(q =>
+        q.type === 'CREATE_BULK_PAYMENT' &&
+        q.payload?.data?.payments?.some((p: any) => String(p.invoiceId) === String(id))
+      );
+      if (bulkPaymentDependencies.length) {
+        throw new Error('Delete related bulk payments before deleting this invoice');
       }
+
+      const cnDependencies = queue.filter(q =>
+        ['CREATE_CN', 'UPDATE_CN', 'DELETE_CN', 'USE_CN'].includes(q.type) &&
+        String(q.payload?.invoiceId) === String(id)
+      );
+      const paymentDependencies = queue.filter(q =>
+        ['CREATE_PAYMENT', 'UPDATE_PAYMENT', 'DELETE_PAYMENT'].includes(q.type) &&
+        String(q.payload?.invoiceId) === String(id)
+      );
+
+      // Guard only when a CN created by this invoice is actively reserved by another queued invoice
+      const credits = await this.offlineStorage.getCache<any[]>('credit_notes_list') || [];
+      const invoiceCreditIds = new Set(
+        credits.filter(c => String(c.invoiceId) === String(id)).map(c => String(c.id ?? c.Id))
+      );
+      for (const dep of cnDependencies) {
+        invoiceCreditIds.add(String(dep.id));
+      }
+      const otherInvoiceUsesCN = queue.some(q =>
+        q.type === 'CREATE_INVOICE' && q.id !== String(id) &&
+        (q.payload?.offlineCreditReservations || (q.payload?.offlineCreditReservation ? [q.payload.offlineCreditReservation] : []))
+          .some((r: any) => invoiceCreditIds.has(String(r.cnId)))
+      );
+      if (otherInvoiceUsesCN) {
+        throw new Error('Cancel dependent credit applications before deleting this invoice');
+      }
+
+      // Remove un-attempted queued CN/payment actions targeting this deleted invoice
+      for (const dep of [...cnDependencies, ...paymentDependencies]) {
+        if (!dep.attemptedAt) {
+          await this.offlineStorage.removeQueueItem(dep.id);
+        }
+      }
+
       const localOrder = isOfflineId ? await this.localDb.getOrderByClientId(String(id)) : undefined;
       if (isOfflineId && !localOrder?.serverId && !create?.attemptedAt && (create || localOrder)) {
         const reservations = create?.payload?.offlineCreditReservations || (create?.payload?.offlineCreditReservation ? [create.payload.offlineCreditReservation] : []);
@@ -2120,10 +2154,6 @@ export class ApiService {
             await this.offlineStorage.setCache(key, credits);
           }
         }
-        if (changeId) {
-          const remainingCredits = await this.offlineStorage.getCache<any[]>('credit_notes_list') || [];
-          await this.offlineStorage.setCache('credit_notes_list', remainingCredits.filter(c => String(c.id) !== String(changeId)));
-        }
         await this.offlineStorage.removeQueueItem(String(id));
         await this.offlineStorage.removeQueueItem('upd_inv_' + id);
         await this.offlineStorage.recordQueueActivity('DELETE_INVOICE', { invoiceId: id }, '', 'local');
@@ -2132,6 +2162,35 @@ export class ApiService {
         await this.offlineStorage.removeQueueItem('upd_inv_' + id);
         await this.offlineStorage.enqueue('DELETE_INVOICE', { _offlineOperationId: operationId, invoiceId: localOrder?.serverId || id }, 'del_inv_' + id);
       }
+
+      // Hide related credit notes and payments from local caches (matches backend soft-delete query filters)
+      // Re-read after any reservation restore above so restored credit balances are preserved
+      const latestCredits = await this.offlineStorage.getCache<any[]>('credit_notes_list') || [];
+      const affectedCustomerIds = new Set<string>();
+      for (const c of latestCredits) {
+        if (String(c.invoiceId) === String(id) && c.customerId != null) {
+          affectedCustomerIds.add(String(c.customerId));
+        }
+      }
+      await this.offlineStorage.setCache(
+        'credit_notes_list',
+        latestCredits.filter(c => String(c.invoiceId) !== String(id) && String(c.id ?? c.Id) !== String(changeId))
+      );
+      for (const custId of affectedCustomerIds) {
+        const availKey = 'available_credits_' + custId;
+        const avail = await this.offlineStorage.getCache<any[]>(availKey);
+        if (avail) {
+          await this.offlineStorage.setCache(
+            availKey,
+            avail.filter(c => String(c.invoiceId) !== String(id) && String(c.id ?? c.Id) !== String(changeId))
+          );
+        }
+      }
+      const payments = await this.offlineStorage.getCache<any[]>('payments_list') || [];
+      await this.offlineStorage.setCache(
+        'payments_list',
+        payments.filter(p => String(p.invoiceId) !== String(id))
+      );
 
       // Remove from cached invoices_list
       const cached = await this.offlineStorage.getCache<any[]>('invoices_list') || [];
