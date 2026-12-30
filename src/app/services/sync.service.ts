@@ -22,6 +22,7 @@ export interface SyncResult {
 export class SyncService {
   // 1. 并发互斥锁与状态机
   private isSyncing = false;
+  private nativeReconciled = false;
   private isSyncingSubject = new BehaviorSubject<boolean>(false);
   public isSyncing$: Observable<boolean> = this.isSyncingSubject.asObservable();
 
@@ -81,9 +82,9 @@ export class SyncService {
       console.warn('[SyncService] Capacitor App listener unavailable:', e);
     }
 
-    // 队列数量变动时自动同步快照到原生 Android WorkManager（同步过程中由 finally 统一推送）
+    // 队列数量变动时自动同步快照到原生 Android WorkManager（启动后先完成原生结果回收，避免旧快照覆盖已完成任务）
     this.offlineStorage.queueCount$.subscribe(() => {
-      if (!this.isSyncing) {
+      if (!this.isSyncing && this.nativeReconciled) {
         this.pushQueueSnapshotToNative().catch(() => { });
       }
     });
@@ -149,6 +150,7 @@ export class SyncService {
 
     try {
       await this.reconcileNativeResults();
+      this.nativeReconciled = true;
       if (!await this.checkNetworkConnected()) {
         await this.pushQueueSnapshotToNative();
         return { successCount: 0, failCount: 0, totalProcessed: 0 };
@@ -735,7 +737,7 @@ export class SyncService {
    * 将当前待同步队列（含 Dexie 中尚未入队的旧订单）镜像到原生 Android WorkManager
    */
   public async pushQueueSnapshotToNative(): Promise<void> {
-    if (!isNativeBackgroundSyncAvailable()) return;
+    if (!isNativeBackgroundSyncAvailable() || !this.nativeReconciled) return;
     try {
       const pendingOrders = await this.localDb.getPendingOrders();
       for (const order of pendingOrders) {

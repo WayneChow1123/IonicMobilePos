@@ -2032,9 +2032,16 @@ export class ApiService {
       const merged = { ...previous, ...data, ...(server || {}), id };
       if (Array.isArray(data.items)) merged.totalAmount = Math.round(data.items.reduce(
         (sum: number, it: any) => sum + Number(it.quantity || 0) * Number(it.unitPrice || 0), 0) * 100) / 100;
+      const isCashTerm = ['cash', 'cash sale'].includes(String(merged.termType || '').trim().toLowerCase());
       merged.paidAmount = Number(server?.paidAmount ?? previous.paidAmount ?? data.paidAmount ?? 0);
+      if (offline && isCashTerm) {
+        const netTarget = Math.max(0, Math.round((Number(merged.totalAmount || 0) - Number(merged.creditUsed || 0)) * 100) / 100);
+        if (merged.paidAmount < netTarget) {
+          merged.paidAmount = netTarget;
+        }
+      }
       merged.balance = getInvoicePaymentSummary(merged).balance;
-      merged.status = getInvoicePaymentStatus(merged);
+      merged.status = isCashTerm && merged.balance <= 0.005 ? 'Paid' : getInvoicePaymentStatus(merged);
       merged.docNo = merged.invoiceNumber || previous.docNo;
       if (offline) {
         const pending = await this.offlineStorage.getQueueItemById(String(id));

@@ -56,13 +56,15 @@ public class BackgroundSyncWorker extends Worker {
     public static final String KEY_FAILED_TASKS = "failed_tasks";
     public static final String KEY_LAST_SYNC_AT = "last_sync_at";
     public static final String KEY_LAST_ERROR = "last_error";
+    public static final String KEY_PENDING_NOTIFY_TOTAL = "pending_notify_total";
+    public static final String KEY_PENDING_NOTIFY_INVOICES = "pending_notify_invoices";
 
     private static final int MAX_RETRY_LIMIT = 5;
     public static final String NOTIFICATION_CHANNEL_ID = "mobilepos_sync_alerts_v2";
     private static final int SYNC_NOTIFICATION_ID = 2001;
     private static final int FOREGROUND_NOTIFICATION_ID = 2002;
     private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");
-    private static final Object SYNC_LOCK = new Object();
+    static final Object SYNC_LOCK = new Object();
 
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -139,13 +141,25 @@ public class BackgroundSyncWorker extends Worker {
             JSONArray completedIds = readJsonArray(prefs, KEY_COMPLETED_IDS);
             JSONObject syncedInvoices = readJsonObject(prefs, KEY_SYNCED_INVOICES);
             JSONObject failedTasks = readJsonObject(prefs, KEY_FAILED_TASKS);
+            int pendingNotifyTotal = prefs.getInt(KEY_PENDING_NOTIFY_TOTAL, 0);
+            int pendingNotifyInvoices = prefs.getInt(KEY_PENDING_NOTIFY_INVOICES, 0);
 
             List<JSONObject> tasks = new ArrayList<>();
             for (int i = 0; i < pendingArray.length(); i++) {
                 JSONObject obj = pendingArray.optJSONObject(i);
-                if (obj != null) {
-                    tasks.add(obj);
+                if (obj == null) continue;
+                String tid = obj.optString("id", "");
+                // Never re-upload a task that was already synced in a previous run
+                if (!tid.isEmpty() && arrayContains(completedIds, tid)) {
+                    continue;
                 }
+                tasks.add(obj);
+            }
+
+            if (tasks.isEmpty()) {
+                prefs.edit().putString(KEY_PENDING_TASKS, "[]").apply();
+                Log.i(TAG, "All queued tasks were already completed.");
+                return Result.success();
             }
 
             Collections.sort(tasks, Comparator.comparingInt(t -> getTaskPriority(t.optString("type", ""))));
@@ -157,6 +171,15 @@ public class BackgroundSyncWorker extends Worker {
             String lastError = null;
 
             for (int i = 0; i < tasks.size(); i++) {
+                if (isStopped()) {
+                    Log.i(TAG, "Worker stopped by system at index " + i + "/" + tasks.size() + ", saving progress and scheduling retry.");
+                    shouldRetry = true;
+                    for (int j = i; j < tasks.size(); j++) {
+                        remaining.add(tasks.get(j));
+                    }
+                    break;
+                }
+
                 JSONObject task = tasks.get(i);
                 String taskId = task.optString("id", "");
                 String type = task.optString("type", "");
@@ -177,15 +200,35 @@ public class BackgroundSyncWorker extends Worker {
                 }
 
                 try {
-                    processTask(baseUrl, deviceId, task, operationId, idMap, newIdMap, syncedInvoices);
+                    try {
+                        processTask(baseUrl, deviceId, task, operationId, idMap, newIdMap, syncedInvoices);
+                    } catch (NetworkSyncException firstNetErr) {
+                        // Brief one-time retry for transient timeouts before stopping the batch
+                        Log.w(TAG, "Transient network error on task " + taskId + ", retrying once: " + firstNetErr.getMessage());
+                        try {
+                            Thread.sleep(1500);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            throw firstNetErr;
+                        }
+                        if (isStopped()) {
+                            throw firstNetErr;
+                        }
+                        processTask(baseUrl, deviceId, task, operationId, idMap, newIdMap, syncedInvoices);
+                    }
+
                     if (!arrayContains(completedIds, taskId)) {
                         completedIds.put(taskId);
                     }
                     failedTasks.remove(taskId);
                     successCount++;
+                    pendingNotifyTotal++;
                     if ("CREATE_INVOICE".equals(type)) {
                         invoiceSyncedCount++;
+                        pendingNotifyInvoices++;
                     }
+                    // Persist progress immediately after EVERY task so interruptions never lose progress
+                    persistProgress(prefs, remaining, tasks, i + 1, idMap, newIdMap, completedIds, syncedInvoices, failedTasks, pendingNotifyTotal, pendingNotifyInvoices, successCount > 0, lastError);
                     Log.i(TAG, "Synced task: " + type + " (" + taskId + ")");
                 } catch (NetworkSyncException ne) {
                     Log.w(TAG, "Network error on task " + taskId + ": " + ne.getMessage());
@@ -221,34 +264,25 @@ public class BackgroundSyncWorker extends Worker {
                         failedTasks.put(taskId, failMeta);
                     } catch (Exception ignored) { }
                     remaining.add(task);
+                    persistProgress(prefs, remaining, tasks, i + 1, idMap, newIdMap, completedIds, syncedInvoices, failedTasks, pendingNotifyTotal, pendingNotifyInvoices, successCount > 0, lastError);
                 }
             }
 
-            JSONArray remainingArr = new JSONArray();
+            int retryableRemaining = 0;
             for (JSONObject r : remaining) {
-                remainingArr.put(r);
+                if (!"failed".equals(r.optString("status", "pending")) && r.optInt("retryCount", 0) < MAX_RETRY_LIMIT) {
+                    retryableRemaining++;
+                }
             }
 
-            SharedPreferences.Editor editor = prefs.edit();
-            editor.putString(KEY_PENDING_TASKS, remainingArr.toString());
-            editor.putString(KEY_ID_MAP, idMap.toString());
-            editor.putString(KEY_NEW_ID_MAP, newIdMap.toString());
-            editor.putString(KEY_COMPLETED_IDS, completedIds.toString());
-            editor.putString(KEY_SYNCED_INVOICES, syncedInvoices.toString());
-            editor.putString(KEY_FAILED_TASKS, failedTasks.toString());
-            if (successCount > 0) {
-                editor.putLong(KEY_LAST_SYNC_AT, System.currentTimeMillis());
+            // Only post ONE notification when all retryable tasks have finished (accumulating across retries)
+            if (!shouldRetry && retryableRemaining == 0 && pendingNotifyTotal > 0) {
+                sendSyncNotification(context, pendingNotifyInvoices, pendingNotifyTotal, remaining.size());
+                pendingNotifyTotal = 0;
+                pendingNotifyInvoices = 0;
             }
-            if (lastError != null) {
-                editor.putString(KEY_LAST_ERROR, lastError);
-            } else {
-                editor.remove(KEY_LAST_ERROR);
-            }
-            editor.apply();
 
-            if (successCount > 0) {
-                sendSyncNotification(context, invoiceSyncedCount, successCount, remaining.size());
-            }
+            persistProgress(prefs, remaining, tasks, tasks.size(), idMap, newIdMap, completedIds, syncedInvoices, failedTasks, pendingNotifyTotal, pendingNotifyInvoices, successCount > 0, lastError);
 
             Log.i(TAG, "Background sync finished. success=" + successCount + ", invoices=" + invoiceSyncedCount + ", remaining=" + remaining.size() + ", retry=" + shouldRetry);
             return shouldRetry ? Result.retry() : Result.success();
@@ -791,7 +825,49 @@ public class BackgroundSyncWorker extends Worker {
         }
     }
 
-    private static boolean arrayContains(JSONArray arr, String value) {
+    private void persistProgress(
+            SharedPreferences prefs,
+            List<JSONObject> alreadyRemaining,
+            List<JSONObject> allTasks,
+            int nextIndex,
+            JSONObject idMap,
+            JSONObject newIdMap,
+            JSONArray completedIds,
+            JSONObject syncedInvoices,
+            JSONObject failedTasks,
+            int pendingNotifyTotal,
+            int pendingNotifyInvoices,
+            boolean updateLastSyncAt,
+            String lastError
+    ) {
+        JSONArray remainingArr = new JSONArray();
+        for (JSONObject r : alreadyRemaining) {
+            remainingArr.put(r);
+        }
+        for (int j = nextIndex; j < allTasks.size(); j++) {
+            remainingArr.put(allTasks.get(j));
+        }
+        SharedPreferences.Editor editor = prefs.edit();
+        editor.putString(KEY_PENDING_TASKS, remainingArr.toString());
+        editor.putString(KEY_ID_MAP, idMap.toString());
+        editor.putString(KEY_NEW_ID_MAP, newIdMap.toString());
+        editor.putString(KEY_COMPLETED_IDS, completedIds.toString());
+        editor.putString(KEY_SYNCED_INVOICES, syncedInvoices.toString());
+        editor.putString(KEY_FAILED_TASKS, failedTasks.toString());
+        editor.putInt(KEY_PENDING_NOTIFY_TOTAL, pendingNotifyTotal);
+        editor.putInt(KEY_PENDING_NOTIFY_INVOICES, pendingNotifyInvoices);
+        if (updateLastSyncAt) {
+            editor.putLong(KEY_LAST_SYNC_AT, System.currentTimeMillis());
+        }
+        if (lastError != null) {
+            editor.putString(KEY_LAST_ERROR, lastError);
+        } else {
+            editor.remove(KEY_LAST_ERROR);
+        }
+        editor.apply();
+    }
+
+    static boolean arrayContains(JSONArray arr, String value) {
         for (int i = 0; i < arr.length(); i++) {
             if (value.equals(arr.optString(i, ""))) return true;
         }

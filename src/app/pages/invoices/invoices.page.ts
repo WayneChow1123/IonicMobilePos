@@ -2354,8 +2354,13 @@ export class InvoicesPage implements OnInit, OnDestroy {
     const updatedCustomerId = this.editForm.customerId !== undefined ? this.editForm.customerId : this.selectedInvoice.customerId;
     const updatedInvoiceNumber = (this.editForm.invoiceNumber || this.selectedInvoice.invoiceNumber || this.selectedInvoice.docNo || '').toString().trim();
     const updatedTermType = this.editForm.termType || this.selectedInvoice.termType || 'CASH SALE';
-    const isCash = (updatedTermType === 'CASH SALE' || updatedTermType === 'Cash');
-    const updatedStatus = this.invoicePaymentStatus;
+    const isCash = ['cash', 'cash sale'].includes(String(updatedTermType).trim().toLowerCase());
+    const computedTotal = Math.round(this.editForm.items.reduce((sum: number, it: any) => sum + Number(it.quantity || 0) * Number(it.unitPrice || 0), 0) * 100) / 100;
+    const netTarget = Math.max(0, Math.round((computedTotal - Number(this.selectedInvoice.creditUsed || 0)) * 100) / 100);
+    const updatedPaidAmount = isCash
+      ? Math.max(Number(this.selectedInvoice.paidAmount || 0), netTarget)
+      : Number(this.selectedInvoice.paidAmount || 0);
+    const updatedStatus = isCash ? 'Paid' : this.invoicePaymentStatus;
 
 
     const payload = {
@@ -2364,8 +2369,8 @@ export class InvoicesPage implements OnInit, OnDestroy {
       invoiceDate: this.editForm.invoiceDate,
       termType: updatedTermType,
       status: updatedStatus,
-      totalAmount: this.editForm.items.reduce((sum: number, it: any) => sum + Number(it.quantity || 0) * Number(it.unitPrice || 0), 0),
-      paidAmount: this.selectedInvoice.paidAmount || 0,
+      totalAmount: computedTotal,
+      paidAmount: updatedPaidAmount,
       customerId: updatedCustomerId,
       customerName: updatedCustomerName
     };
